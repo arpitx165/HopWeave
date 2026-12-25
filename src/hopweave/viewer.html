@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hopweave · HTTP inspector</title>
+<style>
+:root{
+  --ink:#171e32;--sub:#5f697c;--muted:#69758b;--border:#e1e5ed;--light:#f5f7fb;
+  --accent:#5544cf;--ok:#087961;--bad:#bf3f31;--hot:#9a5700;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --connect:#299ad9;--tls:#d69031;--write:#ad79db;--wait:#7663ea;--body:#14ae96;--gap:#cbd3e2;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--light);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button{border:0;background:none;padding:0}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #a2a9f4;outline-offset:1px}
+button:disabled,select:disabled{opacity:.55;cursor:auto}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+.wrap{width:min(1440px,94%);margin:auto}
+.flex,header .wrap,.brand,.action,.heading,.label,.tools,.tabset,.legend,.top,.line,.entry,.foot,.title,.search{display:flex;align-items:center;gap:9px}
+header{background:white;border-bottom:1px solid var(--border)}
+header .wrap{height:66px;justify-content:space-between}
+.brand{font-weight:710;font-size:19px;letter-spacing:-.6px}
+.brand svg{width:30px;height:30px}
+.brand span{margin-left:7px;padding:2px 0 2px 15px;border-left:1px solid var(--border);font-size:14px;letter-spacing:0;font-weight:450;color:var(--sub)}
+.action{padding:8px 12px;border-radius:8px;font-weight:560;font-size:13px;color:#354058;background:white;border:1px solid #d7dce5;box-shadow:0 1px 2px #2634550a;justify-content:center}
+.action:hover{background:#f5f6fb}
+.action.primary{background:#4738b6;color:white;border-color:#4738b6}
+.action.primary:hover{background:#382da2}
+.local{font-size:12px;color:var(--sub);margin-right:10px}
+.local svg{margin-right:4px}
+.heading{justify-content:space-between;align-items:flex-end;margin:28px 0 22px;flex-wrap:wrap;gap:12px}
+.label{color:var(--muted);font-size:11px;font-weight:640;text-transform:uppercase;letter-spacing:1.25px}
+h1,h2,h3,p,dl,dd{margin:0}
+h1{font-size:clamp(25px,2.2vw,33px);letter-spacing:-1.1px;line-height:1.24;overflow-wrap:anywhere;margin-top:5px}
+h2{font-size:16px;letter-spacing:-.28px;font-weight:640}
+.date,select{font-size:13px;color:var(--sub)}
+select{max-width:100%;background:white;border:1px solid var(--border);border-radius:7px;padding:7px}
+[hidden]{display:none!important}
+.panel{border:1px solid var(--border);background:#fff;border-radius:14px;box-shadow:0 2px 5px #25305804;min-width:0}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:19px 0;margin-bottom:20px}
+.metrics div{padding:0 24px}
+.metrics div+div{border-left:1px solid var(--border)}
+.metrics dt{font-size:13px;font-weight:500;color:var(--sub)}
+.metrics dt svg{margin:-2px 5px 0 0;stroke:var(--muted)}
+.metrics dd{font-size:26px;font-weight:620;letter-spacing:-.9px;font-variant-numeric:tabular-nums;line-height:1.23;margin-top:6px}
+dd small{font-size:14px;letter-spacing:0;font-weight:450;color:var(--sub)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(280px,24vw,342px);gap:18px;align-items:start}
+.tools,.top,.foot{justify-content:space-between;flex-wrap:wrap}
+.tools{padding:18px 20px 15px}
+.tabset{gap:2px;background:#f1f3f8;border-radius:8px;padding:3px}
+.tabset button{font-size:12px;font-weight:535;color:var(--sub);padding:5px 10px;border-radius:6px}
+.tabset button[aria-pressed=true]{color:var(--ink);background:white;box-shadow:0 1px 4px #16254520}
+.search{padding:6px 8px;border-radius:8px;border:1px solid var(--border);color:var(--muted);gap:6px}
+.search input{width:114px;font-size:13px;background:transparent;border:none;min-width:0}
+.search input::placeholder{color:#778196}
+.legend{padding:0 20px 15px;font-size:12px;color:var(--sub);gap:15px;flex-wrap:wrap}
+.legend span,.line span{display:inline-flex;align-items:center;gap:6px}
+i{display:inline-block;width:9px;height:9px;border-radius:3px;flex:none}
+.list{overflow:hidden;border-radius:0 0 14px 14px}
+.grid{width:100%;display:grid;grid-template-columns:minmax(165px,23%) 62px minmax(80px,1fr) 86px;gap:12px;padding:0 20px;text-align:left;align-items:stretch}
+.head{background:#f9fafd;color:var(--sub);height:36px;border-top:1px solid var(--border);font-size:12px;font-weight:520;align-items:center}
+.axis{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--muted)}
+.axis span{white-space:nowrap;width:0;display:flex;justify-content:center}
+.axis span:first-child{justify-content:start}
+.axis span:last-child{justify-content:end}
+.row{min-height:57px;border-top:1px solid #edf0f5;position:relative}
+.row:hover{background:#f8f9fd}
+.row[aria-pressed=true]{background:#f1f0ff;box-shadow:inset 3px 0 var(--accent)}
+.row:focus-visible{outline-offset:-3px}
+.row>span{align-self:center;min-width:0}
+.operation strong,.operation small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.operation strong{font-size:13px;font-weight:575;letter-spacing:-.1px}
+.operation small{font-size:11.5px;margin-top:2px;color:var(--sub)}
+.status,.pill{font:560 12px var(--mono);color:var(--ok);background:#e3f7ee;padding:4px 7px;border-radius:5px;justify-self:start}
+.bad{color:var(--bad);background:#ffebe7}
+.warn{color:var(--hot);background:#fff2d9}
+.row .track{align-self:stretch;position:relative;border-right:1px solid #e9ecf3;background:linear-gradient(to right,#e9ecf3 1px,transparent 1px) 0 0/25% 100%}
+.track .band,.scale{background:var(--gap);border-radius:4px;position:relative;height:14px;overflow:hidden}
+.track .band{position:absolute;top:calc(50% - 7px);min-width:2px}
+.band b,.scale b{position:absolute;top:0;bottom:0;min-width:1px}
+.end{text-align:right}
+.row .end{font:12px var(--mono);white-space:nowrap}
+.end em{color:var(--hot);font:600 10px -apple-system,sans-serif;display:block;margin-top:3px}
+.foot{color:var(--sub);font-size:12px;padding:13px 20px;border-top:1px solid var(--border)}
+.empty{color:var(--sub);padding:64px 24px;text-align:center}
+#detail{padding:19px 20px;font-size:13px;color:var(--sub);overflow-wrap:anywhere}
+.top{margin-bottom:15px}
+.top button{font-size:12px;font-weight:520;color:var(--accent);margin-left:auto}
+.top button:hover{text-decoration:underline}
+h3{font-size:20px;line-height:1.25;font-weight:640;letter-spacing:-.55px;color:var(--ink)}
+.entry{margin:9px 0 14px;font:12px var(--mono);gap:8px;flex-wrap:wrap}
+.line{justify-content:space-between;gap:12px;min-height:26px}
+.line strong{font:500 12px var(--mono);color:var(--ink);text-align:right}
+.line.total{min-height:37px;font-weight:610;color:var(--ink);font-size:14px;padding-top:11px}
+.line.total strong{font:620 17px -apple-system,sans-serif}
+.scale{height:10px;margin:10px 0}
+.sep{padding-top:13px;margin-top:12px;border-top:1px solid var(--border)}
+.note{font-size:12px;line-height:1.5;padding:10px 12px;border-radius:8px;background:#f4f5fa;margin-top:12px;color:#45516b}
+.note.warn{color:#85520e;background:#fff6e4}
+#detail .action{width:100%;margin-top:16px}
+#detail pre{font-size:11px;white-space:pre-wrap;word-break:break-word;max-height:350px;overflow:auto;background:var(--light);padding:12px;border-radius:8px}
+#notice{font-size:13px;margin-bottom:14px;padding:12px 16px;border:1px solid #f4dfbd;border-radius:10px}
+footer{display:flex;justify-content:space-between;gap:14px;font-size:12px;line-height:1.6;padding:18px 0 28px;color:var(--sub)}
+footer span:last-child{white-space:nowrap}
+@media(max-width:1160px){
+  .grid{grid-template-columns:156px 44px 1fr 72px;gap:9px;padding:0 14px}
+  .legend{gap:10px}
+  .tools,.legend{padding-left:14px;padding-right:14px}
+  .search input{width:90px}
+  .layout{gap:12px}
+  .metrics div{padding:0 18px}
+}
+@media(max-width:970px){
+  .layout{grid-template-columns:minmax(0,1fr)}
+  #detail{scroll-margin-top:10px}
+  .metrics div{padding:0 14px}
+  .grid{grid-template-columns:minmax(145px,25%) 48px 1fr 75px;gap:12px}
+}
+@media(max-width:660px){
+  .brand span,.local,.tools h2,.metrics dt svg{display:none}
+  .wrap{width:94%}
+  header .wrap{height:57px}
+  .heading{margin:22px 0 16px;display:block}
+  .date{margin-top:6px;font-size:12px}
+  .metrics{grid-template-columns:1fr 1fr;row-gap:15px;padding:14px 0;margin-bottom:14px}
+  .metrics div:nth-child(3){border:0}
+  .metrics dd{font-size:22px;margin-top:2px}
+  .grid{grid-template-columns:minmax(86px,34%) 33px minmax(55px,1fr) 56px;gap:6px;padding:0 9px}
+  .row{min-height:55px}
+  .operation strong{font-size:12px}
+  .operation small{font-size:10px}
+  .status{font-size:10px;padding:4px}
+  .row .end{font-size:10px}
+  .axis span:nth-child(even),.axis span:nth-child(3){display:none}
+  .axis{font-size:9px}
+  .head{font-size:11px}
+  .tools{padding:12px 9px;gap:4px}
+  .tabset button{font-size:11px;padding:5px 7px}
+  .search{padding:6px;gap:2px}
+  .search input{width:75px;font-size:12px}
+  .legend{padding:0 10px 12px;gap:6px 12px;font-size:11px}
+  .foot{padding:12px}
+  footer{display:block}
+  footer span{display:block;margin-bottom:9px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand">
+<svg viewBox="0 0 32 32" aria-hidden="true" style="stroke-width:4.6">
+<path d="M4 21V10a5 5 0 0 1 10 0v12a5 5 0 0 0 10 0v-5" stroke="#10a790"/>
+<path d="M8 24v-6a5 5 0 0 1 10 0v4a5 5 0 0 0 10 0V8" stroke="#5944d7"/>
+</svg>Hopweave<span>HTTP inspector</span>
+</div>
+<div class="flex"><span class="local"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Offline report</span>
+<button class="action primary" id="export"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Export JSON</button></div>
+</div></header>
+<main class="wrap">
+<div class="heading"><div><div class="label">Run overview</div><h1 id="name"></h1></div>
+<div><select id="runs" aria-label="Select run" hidden></select><div class="date" id="date"></div></div></div>
+<div id="notice" class="warn" hidden></div>
+<dl class="panel metrics">
+<div><dt><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M10 2h4m-2 0v3m0 8 4-4"/></svg>Elapsed span</dt><dd id="elapsed"></dd></div>
+<div><dt><svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>HTTP calls</dt><dd id="count"></dd></div>
+<div><dt><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3v.2"/></svg>Errors</dt><dd id="errors"></dd></div>
+<div><dt><svg viewBox="0 0 24 24"><path d="M3 12h5l3-9 4 18 3-9h3"/></svg>Slow calls</dt><dd id="slow"></dd></div>
+</dl>
+<div class="layout">
+<section class="panel" aria-label="HTTP waterfall" id="waterfall">
+<div class="tools"><h2>Waterfall</h2>
+<div class="tabset" role="group" aria-label="Filter calls">
+<button data-mode="all">All calls</button><button data-mode="error">Errors</button><button data-mode="slow">Slow</button>
+</div>
+<label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input type="search" id="search" aria-label="Search calls" placeholder="Find a call"></label>
+</div>
+<div class="legend" id="legend"></div>
+<div class="list">
+<div class="grid head"><span>Operation</span><span>Status</span><div id="axis" class="axis"></div><span class="end">Duration</span></div>
+<div id="rows"></div>
+<div class="foot"><span id="filtered" aria-live="polite"></span><span id="received"></span></div>
+</div></section>
+<aside id="detail" class="panel" aria-label="Call details" aria-live="polite"></aside>
+</div>
+<footer><span>Times include application delays while reading the body. A chunk can contain part of a token or several tokens.</span><span>Hopweave &nbsp; / &nbsp; Trace v1</span></footer>
+</main>
+<script type="application/json" id="trace">__HOP_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("trace").textContent);
+const labels = {connect:"Connect",tls:"TLS",write:"Send",wait:"Wait for headers",body:"Body",gap:"Unattributed"};
+const issues = new Map(data.findings.filter(f => f.title).map(f=>[f.call_id,f]));
+const retries = new Map(data.findings.filter(f => f.kind==="retry").map(f=>[f.call_id,f]));
+const prior = new Map([...retries.values()].map(f=>[f.next_call_id,f]));
+const all = new Map(data.calls.map(c=>[c.id,c]));
+const groups = new Map();
+for(const c of data.calls){
+  if(!groups.has(c.run_id)) groups.set(c.run_id,[]);
+  groups.get(c.run_id).push(c);
+}
+let current=[], shown=[], base=0, width=1, mode="all", selected;
+function add(parent,tag,cls,text){
+  const el=document.createElement(tag);
+  if(cls) el.className=cls;
+  if(text!==undefined) el.textContent=text;
+  parent.append(el);
+  return el;
+}
+const time = n => n==null ? "—" : n>=1000 ? (n/1000).toFixed(2)+" s" :
+  n>0 && n<.1 ? Math.max(1,Math.round(n*1000))+" µs" : Number(n.toFixed(n<100 ? 1 : 0))+" ms";
+const bytes = n=> n>=1048576 ? (n/1048576).toFixed(2)+" MiB" :
+  n>=1024 ? (n/1024).toFixed(1)+" KiB" : n+" B";
+const failed = c=>issues.has(c.id);
+const badge = c=> "status" + (failed(c)?" bad":c.partial?" warn":"");
+const code = c=> c.status || (c.outcome==="timeout"?"T/O":"ERR");
+const color = key=>"var(--"+key+")";
+function dot(parent,key){
+  const icon=add(parent,"i");
+  icon.style.background=color(key);
+  icon.setAttribute("aria-hidden","true");
+}
+function paint(el,c){
+  const totals=Object.fromEntries(Object.keys(labels).map(k=>[k,0]));
+  for(const part of c.phases){
+    totals[part.phase]+=part.duration_ms;
+    if(!part.duration_ms) continue;
+    const bar=add(el,"b");
+    bar.style.left=part.offset_ms/(c.duration_ms||1)*100+"%";
+    bar.style.width=part.duration_ms/(c.duration_ms||1)*100+"%";
+    bar.style.background=color(part.phase);
+    if(part.failed) bar.style.boxShadow="inset -4px 0 #d34a30";
+    bar.title=labels[part.phase]+" · "+time(part.duration_ms)+(part.failed?" · failed":"");
+  }
+  totals.gap=Math.max(0,c.duration_ms-Object.values(totals).reduce((a,b)=>a+b,0));
+  return totals;
+}
+for(const [key,label] of Object.entries(labels)){
+  const tag=add($("legend"),"span");dot(tag,key);tag.append(label);
+}
+for(const [id,calls] of groups){
+  add($("runs"),"option",null,calls[0].run+" · "+id.slice(0,7)).value=id;
+}
+$("runs").hidden=groups.size<2;
+function metric(id,num,sub){
+  const el=$(id);
+  el.textContent=num;
+  if(sub) add(el,"small",null," "+sub);
+}
+function switchRun(){
+  current=groups.get($("runs").value)||[];
+  const m=data.metrics;
+  const incomplete=m.skipped+m.evicted+m.in_flight;
+  $("notice").hidden=!incomplete;
+  $("notice").textContent="Run views show retained calls only. Across the whole monitor, "+m.finished+
+    " finished, "+m.skipped+" skipped, "+m.evicted+" evicted and "+m.in_flight+" still open. Export JSON includes aggregate metrics.";
+  $("name").textContent=current.length?current[0].run:"No retained calls";
+  base=current.reduce((a,c)=>Math.min(a,c.offset_ms),Infinity);
+  if(!current.length) base=0;
+  const end=current.reduce((a,c)=>Math.max(a,c.offset_ms+c.duration_ms),base);
+  width=Math.max(.0001,end-base);
+  $("date").textContent=new Date(Date.parse(data.started_at)+base).toLocaleString(undefined,
+    {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  const failures=current.filter(failed);
+  const recovered=failures.filter(c=>retries.get(c.id)?.recovered);
+  const services=new Set(current.map(c=>c.service));
+  metric("elapsed",current.length?time(end-base):"—");
+  metric("count",current.length,services.size?("· "+services.size+" service"+(services.size===1?"":"s")):"");
+  metric("errors",failures.length,recovered.length?"· "+recovered.length+" recovered":"");
+  $("errors").style.color=failures.length?"var(--bad)":"";
+  metric("slow",current.filter(c=>c.slow).length,"· ≥ "+time(data.slow_ms));
+  $("axis").replaceChildren();
+  for(let i=0;i<=4;i++) add($("axis"),"span",null,i?time(width*i/4):"0");
+  $("search").value="";mode="all";selected=null;filter();
+}
+function filter(){
+  const term=$("search").value.toLowerCase().trim();
+  shown=current.filter(c=>(mode==="all" || (mode==="error"?failed(c):c.slow)) &&
+    [c.operation,c.service,c.method,c.status,c.outcome,c.error,issues.get(c.id)?.title].join(" ").toLowerCase().includes(term));
+  const rows=$("rows");rows.replaceChildren();
+  for(const tab of document.querySelectorAll("[data-mode]")) tab.setAttribute("aria-pressed",tab.dataset.mode===mode);
+  if(!shown.includes(selected)){
+    selected=shown.find(failed) || shown.reduce((a,c)=>!a||a.duration_ms<c.duration_ms?c:a,null);
+  }
+  for(const c of shown){
+    const row=add(rows,"button","grid row");
+    row.id="row-"+c.id;
+    row.title=c.operation+" · "+c.service+" · started at "+time(c.offset_ms-base);
+    row.setAttribute("aria-pressed",c===selected);
+    const op=add(row,"span","operation");add(op,"strong",null,c.operation);
+    add(op,"small",null,c.method+" · "+c.service+(c.attempt>1?" · Try "+c.attempt:""));
+    add(row,"span",badge(c),code(c));
+    const track=add(row,"span","track");
+    const band=add(track,"span","band");
+    band.style.left=(c.offset_ms-base)/width*100+"%";
+    band.style.width=c.duration_ms/width*100+"%";
+    paint(band,c);
+    const duration=add(row,"span","end",time(c.duration_ms));
+    if(c.partial||c.slow||retries.get(c.id)?.recovered||c.error) {
+      add(duration,"em",null,c.error?(c.outcome==="timeout"?"Timeout":"Failed"):c.partial?"Partial":c.slow?"Slow":"Recovered");
+    }
+    row.onclick=()=>{
+      if(selected) $("row-"+selected.id).setAttribute("aria-pressed","false");
+      selected=c;row.setAttribute("aria-pressed","true");
+      details();
+      if(matchMedia("(max-width:970px)").matches) $("detail").scrollIntoView({block:"nearest"});
+    };
+  }
+  if(!shown.length) add(rows,"div","empty",current.length?"No calls match these filters.":"No completed calls were retained.");
+  $("filtered").textContent=shown.length+" of "+current.length+" calls";
+  $("received").textContent=bytes(shown.reduce((s,c)=>s+c.received_bytes,0))+" received";
+  details();
+}
+function details(){
+  const panel=$("detail");panel.replaceChildren();
+  const c=selected;
+  if(!c){ add(panel,"div","empty","No call selected");return; }
+  function line(label,value,phase,cls){
+    const row=add(panel,"div","line "+(cls||""));
+    const title=add(row,"span");
+    if(phase) dot(title,phase);
+    title.append(label);add(row,"strong",null,value);
+  }
+  const top=add(panel,"div","top");
+  add(top,"span","label","Call #"+String(c.id).padStart(2,"0")+" · "+c.service);
+  const toggle=add(top,"button",null,"View JSON");
+  add(panel,"h3",null,c.operation);
+  const meta=add(panel,"div","entry");
+  add(meta,"span",badge(c),code(c));meta.append([c.method,c.http_version||c.scheme.toUpperCase(),"Try "+c.attempt].join(" · "));
+  const error=issues.get(c.id), retry=retries.get(c.id), prev=prior.get(c.id);
+  if(error || c.partial){
+    const hint=add(panel,"div","note warn");
+    add(hint,"strong",null,error?.title || "Response closed early");
+    if(error?.since_last_chunk_ms!=null) add(hint,"p",null,"HTTP "+c.status+" · "+c.chunks+" chunk"+(c.chunks===1?"":"s")+" read. The timeout occurred "+time(error.since_last_chunk_ms)+" after the last chunk.");
+    add(hint,"p",null,error?.next_check || "Only part of the response was observed. Check whether the caller intended to stop reading.");
+  }
+  if(retry||prev){
+    const info=retry||prev;
+    const a=all.get(info.call_id), b=all.get(info.next_call_id);
+    const msg=add(panel,"div","note");
+    add(msg,"strong",null,code(a)+" → "+code(b)+" · "+(info.recovered?"Recovered in ":"Retried in ")+time(info.elapsed_ms));
+    add(msg,"p",null,time(info.gap_ms)+" between calls + "+time(b.duration_ms)+" on the next attempt.");
+    const jump=add(msg,"button",null,(prev?"See failure":"See next attempt")+" →");
+    jump.style.cssText="margin-top:6px;color:var(--accent);font-weight:600";
+    jump.onclick=()=>{
+      selected=prev?a:b;mode="all";$("search").value="";filter();
+      $("row-"+selected.id).focus({preventScroll:true});
+      if(!matchMedia("(max-width:970px)").matches) $("row-"+selected.id).scrollIntoView({block:"nearest"});
+    };
+  }
+  line("Total duration",time(c.duration_ms),null,"total sep");
+  const totals=paint(add(panel,"div","scale"),c);
+  for(const [key,n] of Object.entries(totals)) if(n>.0001) line(labels[key],time(n),key);
+  if(!c.detailed||c.phases_truncated) add(panel,"p","note",c.phases_truncated?"Phase list truncated.":"Summary retained without a phase trace.");
+  line("Started at",time(c.offset_ms-base),null,"sep");
+  if(c.error&&c.status) line("HTTP status before failure",c.status);
+  line("Headers ready",time(c.headers_ms));
+  line("First body chunk",time(c.first_chunk_ms));
+  if(c.chunks>1&&c.last_chunk_ms!=null) line("Last body chunk",time(c.last_chunk_ms));
+  line("Chunks read",c.chunks);
+  line("Bytes received",bytes(c.received_bytes));
+  for(const [key,val] of Object.entries(c.response_headers)) line(key,val);
+  if(c.slow&&!error){
+    const f=data.findings.find(f=>f.call_id===c.id&&f.kind==="slow");
+    if(f?.largest_observed_phase){
+      const msg=add(panel,"div","note");
+      add(msg,"strong",null,labels[f.largest_observed_phase]+" took "+time(f.phase_ms));
+      add(msg,"p",null,({body:"Body time includes delays between reads. Check the stream and its consumer.",
+         wait:"Check upstream service time and network latency.",connect:"Connection timing can include DNS resolution.",
+         tls:"Check for repeated handshakes and connection reuse.",write:"Check upload size and time spent providing the request body."})[f.largest_observed_phase]);
+    }
+  }
+  const evidence={schema:data.schema,started_at:data.started_at,slow_ms:data.slow_ms,call:c,
+      findings:data.findings.filter(f=>f.call_id===c.id||f.next_call_id===c.id)};
+  const raw=add(panel,"pre",null,JSON.stringify(evidence,null,2));raw.hidden=true;
+  toggle.onclick=()=>{raw.hidden=!raw.hidden;toggle.textContent=raw.hidden?"View JSON":"Hide JSON";
+    if(!raw.hidden)raw.scrollIntoView({block:"nearest"});};
+  const dl=add(panel,"button","action","Download call JSON");
+  dl.onclick=()=>download(evidence,"hopweave-call-"+c.id+".json");
+}
+function download(payload,name){
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(blob),anchor=document.createElement("a");
+  anchor.href=url;anchor.download=name;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+$("export").onclick=()=>download(data,"hopweave.json");
+$("runs").onchange=switchRun;
+$("search").oninput=filter;
+for(const tab of document.querySelectorAll("[data-mode]")) tab.onclick=()=>{mode=tab.dataset.mode;filter();};
+switchRun();
+</script>
+</body></html>

@@ -1,0 +1,4 @@
+include TRACE.md PLAN.md GIT.md
+recursive-include examples *.py
+recursive-include benchmarks *.py
+recursive-include tests *.py
