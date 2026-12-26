@@ -1,12 +1,85 @@
 # Hopweave
 
-**See where an API call waited, where it failed, and whether the retry helped.**
+**Hopweave is a Python library that monitors outgoing HTTP and HTTPS requests made with HTTPX.**
+It shows where each API call spent time, whether it reused a connection, and whether the response finished downloading.
+Record a test or workflow to get an interactive HTML timeline and a JSON trace, with no monitoring server to set up.
+Compare runs to catch problems like a stream that stops early after the server returns `200 OK`.
 
-Hopweave adds a local HTTP inspector to a Python HTTPX client. It groups model and tool calls into runs, follows response streams past the headers and writes a standalone waterfall for humans and structured JSON for test tools and coding agents. No telemetry server, account or model API key is required.
+[Try the demo](#try-it-in-a-minute) · [How monitoring works](#how-monitoring-works) · [Compare runs](#compare-a-passing-run-with-a-broken-one) · [Connection reuse](#investigate-connection-reuse)
 
-This is a local alpha for HTTPX 0.28.1. The working name and MIT license are provisional choices for this project. No public release has been made.
+![Hopweave timeline with eight API calls. Search policies returns 429 and succeeds on retry while Fetch order is still running.](docs/images/request-timeline.png)
 
-[Project plan](PLAN.md) · [Git and development guide](GIT.md) · [Trace format](TRACE.md)
+*In this local HTTPS demo, the policy search succeeded on its second attempt before the order lookup finished. The overlapping bars show why adding up the call durations would overstate the wait.*
+
+## Try it in a minute
+
+Use Python 3.9 or newer. From this directory, run the following commands in a virtual environment.
+
+~~~sh
+python -m pip install -e '.[demo]'
+python examples/demo.py reports/support
+python examples/demo.py --timeout reports/stalled
+~~~
+
+Open `reports/support.html` and `reports/stalled.html` in a browser. Both demos send real HTTPS requests to a temporary local server that simulates the API responses. Timings will vary. No API key is required.
+
+* **Support** opens on the 429 response. Select **See next attempt** to inspect the successful retry.
+* **Stalled** shows a failure after HTTP 200. The model endpoint sends two pieces of a reply and stalls. The inspector shows the time since the last chunk when the read failed.
+
+This alpha targets HTTPX 0.28.1. To install the library without the local test server, run `python -m pip install .` from this directory.
+
+## How monitoring works
+
+1. **Send a request.** Use `monitor.client()` or `monitor.async_client()` in place of a plain HTTPX client. Hopweave wraps the transport that sends the request. Other clients in the same application are unaffected.
+2. **Measure the connection.** For sampled calls, Hopweave times the connection, TLS handshake, request transmission and wait for headers when those events are available. It recognizes reuse when HTTPX returns the same network stream again.
+3. **Follow the response.** As your application reads the body, Hopweave counts bytes and chunks. It records when the first and last chunks arrive and whether the read finished, failed or stopped early. A read timeout after HTTP 200 is still a timeout.
+4. **Inspect the results.** Every instrumented call updates in-memory metrics. When a `monitor.record()` block exits, Hopweave writes an HTML report and a JSON trace, even if the call raised an exception. You can also call `monitor.save()` explicitly.
+
+By default, Hopweave omits URLs, header text and body content from the reports. See [privacy and measurement limits](#privacy-and-measurement-limits) for details.
+
+## Start with one client
+
+This example makes a real request to the public GitHub API. Run it after installing Hopweave from this repository.
+
+~~~python
+from hopweave import Monitor
+
+monitor = Monitor()
+with monitor.record("reports/github"):
+    with monitor.client(timeout=10) as client:
+        with monitor.step("Fetch repository", service="GitHub"):
+            response = client.get("https://api.github.com/repos/arpitx165/HopeWeave")
+            response.raise_for_status()
+~~~
+
+Open `reports/github.html` to inspect the call, or read `reports/github.json` from a test. Each save replaces files with the same name. Use a distinct path per test or worker. Report generation is synchronous, so keep it outside the request path in a running service.
+
+For async workloads, keep one pooled client per application event loop. Use a separate run scope per incoming job.
+
+~~~python
+import httpx
+from hopweave import Monitor
+
+monitor = Monitor(
+    hosts={"model.example.com": "Model", "search.example.com": "Search"},
+    capacity=512, max_services=24, sample_rate=0.02,
+    slow_ms=1000, keep_errors=True, keep_slow=True,
+)
+limits = httpx.Limits(max_connections=100, max_keepalive_connections=20)
+
+async def use_stream(url, consume):
+    async with monitor.async_client(limits=limits, timeout=15) as client:
+        with monitor.run("Answer question"):
+            with monitor.step("Stream answer", service="Model"):
+                async with client.stream("GET", url) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes():
+                        await consume(chunk)
+~~~
+
+Keep the client context outside a loop over jobs. A compatible SDK that accepts an httpx.Client or httpx.AsyncClient can receive one directly. The library does not automatically instrument other clients or SDKs. With an existing custom transport, pass it to monitor.client(transport=...) or explicitly wrap it with hopweave.Transport(monitor, inner) or hopweave.AsyncTransport(monitor, inner). A wrapper owns the supplied transport and forwards its close.
+
+**Proxy configuration matters.** An explicit HTTPX transport bypasses environment proxy discovery. Pass proxy= explicitly when a proxy is required. Use verify= with an SSL context for custom certificate authorities. The factory accepts limits, verify, cert, proxy, http1, http2, retries, uds, local_address and socket_options for the underlying HTTP transport. Install the HTTPX http2 extra to opt into HTTP/2. When supplying an inner transport, configure these options on it directly. For custom mounts, wrap each transport and construct the HTTPX client yourself. A mount outside a wrapper is unobserved.
 
 ## Architecture
 
@@ -29,7 +102,9 @@ flowchart TD
     class Route,Prom optional
 ```
 
-**Capture is automatic for calls through the instrumented client.** Use `with monitor.record("reports/run"):` for automatic output on block exit or call `monitor.save("reports/run")` explicitly. Hopweave writes both files, including all the HTML and JavaScript. The dotted path is optional. Your application can expose the text from `monitor.prometheus()` on a private endpoint for an existing Prometheus server to scrape.
+The dotted path is optional. Your application can serve the text from `monitor.prometheus()` on a private endpoint for an existing Prometheus server to scrape.
+
+[Project plan](PLAN.md) · [Git and development guide](GIT.md) · [Trace format](TRACE.md)
 
 ## What works today
 
@@ -45,23 +120,6 @@ flowchart TD
 
 [Compare a passing run with a broken one](#compare-a-passing-run-with-a-broken-one) using the built-in comparison command. A plugin that automatically instruments an entire pytest session remains [planned](PLAN.md#proposed-milestones). See [connection lifecycle](#connection-lifecycle) for what a disconnect looks like.
 
-## Try it in a minute
-
-Use Python 3.9 or newer. From this directory, run the following commands in a virtual environment.
-
-~~~sh
-python -m pip install -e '.[demo]'
-python examples/demo.py reports/support
-python examples/demo.py --timeout reports/stalled
-~~~
-
-Open the two HTML files under reports in a browser. The examples use real HTTPS on loopback, an ephemeral trusted certificate and simulated responses. No external service is called. The extra cryptography dependency is for the test server.
-
-* **Support** shows a 429, the gap before a second attempt and its outcome. Select **See next attempt**. The recovery overlaps a parallel order lookup. Adding up every request duration would exaggerate the delay to the user.
-* **Stalled** shows a failure after HTTP 200. The model endpoint sends two pieces of a reply and stalls. The inspector shows the time since the last chunk when the read failed.
-
-The installed library only needs HTTPX and its transport stack. Install the wheel directly or use python -m pip install . from this directory.
-
 ## Compare a passing run with a broken one
 
 **Both calls returned HTTP 200. The second was faster because it stopped after 26 of 102 bytes.** The included HTTPS demo reproduces this situation locally and generates a side-by-side report.
@@ -71,6 +129,8 @@ python examples/compare_runs.py
 ~~~
 
 Open `reports/comparison/current-diff.html`. Select **Stream reply** to see the incomplete body, then select one of the other operations. The comparison also writes `current-diff.json` for a test runner or coding agent. No request is replayed by the comparison engine.
+
+![Comparison of two HTTP 200 responses. The baseline delivered 102 bytes and the current run stopped after 26 bytes with a RemoteProtocolError.](docs/images/stream-comparison.png)
 
 ### Save automatically in a test
 
@@ -104,51 +164,6 @@ The example intentionally exits with code 1 because the current body was cut sho
 - More failures or partial reads, more incomplete 2xx responses, or a missing operation fail the comparison. An optional budget checks the increase in group median latency. An intentional early stop can count as an incomplete 2xx.
 - A new operation and changed call counts are reported. More requests can increase the absolute failure count even when the rate stays constant.
 - Empty, sampled-out, evicted or unfinished calls make the comparison inconclusive when either file lacks full coverage. A pre-existing failure in both runs can leave the regression check green. Use `assert_healthy()` separately to enforce absolute limits.
-
-## Start with one client
-
-~~~python
-from hopweave import Monitor
-
-monitor = Monitor(slow_ms=500, capacity=512)
-with monitor.client(timeout=5) as client:
-    try:
-        with monitor.run("Order assistant"):
-            with monitor.step("Look up order", service="Orders"):
-                response = client.get("https://api.example.com/orders/42")
-                response.raise_for_status()
-    finally:
-        monitor.save("artifacts/orders")
-~~~
-
-Replace the example endpoint with your own. The standard HTTPX response, errors and streaming APIs remain available. The save call writes artifacts/orders.json and artifacts/orders.html even if the request failed. Use a distinct path per test or worker, since saving overwrites files with the same stem. Saving and formatting are synchronous. Run them off the request path.
-
-For async workloads, keep one pooled client per application event loop. Use a separate run scope per incoming job.
-
-~~~python
-import httpx
-from hopweave import Monitor
-
-monitor = Monitor(
-    hosts={"model.example.com": "Model", "search.example.com": "Search"},
-    capacity=512, max_services=24, sample_rate=0.02,
-    slow_ms=1000, keep_errors=True, keep_slow=True,
-)
-limits = httpx.Limits(max_connections=100, max_keepalive_connections=20)
-
-async def use_stream(url, consume):
-    async with monitor.async_client(limits=limits, timeout=15) as client:
-        with monitor.run("Answer question"):
-            with monitor.step("Stream answer", service="Model"):
-                async with client.stream("GET", url) as response:
-                    response.raise_for_status()
-                    async for chunk in response.aiter_bytes():
-                        await consume(chunk)
-~~~
-
-Keep the client context outside a loop over jobs. A compatible SDK that accepts an httpx.Client or httpx.AsyncClient can receive one directly. The library does not automatically instrument other clients or SDKs. With an existing custom transport, pass it to monitor.client(transport=...) or explicitly wrap it with hopweave.Transport(monitor, inner) or hopweave.AsyncTransport(monitor, inner). A wrapper owns the supplied transport and forwards its close.
-
-**Proxy configuration matters.** An explicit HTTPX transport bypasses environment proxy discovery. Pass proxy= explicitly when a proxy is required. Use verify= with an SSL context for custom certificate authorities. The factory accepts limits, verify, cert, proxy, http1, http2, retries, uds, local_address and socket_options for the underlying HTTP transport. Install the HTTPX http2 extra to opt into HTTP/2. When supplying an inner transport, configure these options on it directly. For custom mounts, wrap each transport and construct the HTTPX client yourself. A mount outside a wrapper is unobserved.
 
 ## Connection lifecycle
 
@@ -187,6 +202,8 @@ The exact error can vary by protocol and transport. Hopweave records what the cl
 ### Investigate connection reuse
 
 Run `python examples/connections.py` and open `reports/connections.html`. The demo makes five sequential HTTPS calls in each scenario. Select a row in **Connection reuse**, then select a request and use **Show calls** to inspect the other requests on its connection.
+
+![Five HTTPS calls reuse one shared connection four times. Creating fresh clients and receiving server close requests both result in zero reuse.](docs/images/connection-reuse.png)
 
 | Scenario | Observed reuse | TLS handshakes | What to check |
 | --- | --- | --- | --- |
