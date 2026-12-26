@@ -1,5 +1,10 @@
 # Hopweave
 
+[![PyPI release](https://img.shields.io/pypi/v/hopweave?logo=pypi&logoColor=white)](https://pypi.org/project/hopweave/)
+[![View PyPI download statistics](https://img.shields.io/badge/downloads-view%20stats-0a846d?logo=pypi&logoColor=white)](https://clickpy.clickhouse.com/dashboard/hopweave)
+[![Python requirement](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fpypi.org%2Fpypi%2Fhopweave%2Fjson&query=%24.info.requires_python&label=python&color=3776AB&logo=python&logoColor=white)](https://pypi.org/project/hopweave/)
+[![License](https://img.shields.io/pypi/l/hopweave?color=blue)](LICENSE)
+
 **Hopweave is a Python library that monitors outgoing HTTP and HTTPS requests made with HTTPX.**
 It shows where each API call spent time, whether it reused a connection, and whether the response finished downloading.
 Record a test or workflow to get an interactive HTML timeline and a JSON trace, with no monitoring server to set up.
