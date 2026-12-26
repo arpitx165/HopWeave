@@ -113,7 +113,7 @@ sequenceDiagram
 
 [TRACE.md](TRACE.md) defines timing boundaries, fields and interpretation. [README.md](README.md) contains the public API examples.
 
-## Current alpha
+## Version 1.0.0
 
 - [x] Instrument synchronous and asynchronous HTTPX clients with configurable timeouts, transport options, service aliases and sampling.
 - [x] Keep request and response content out of the recorder. Preserve streamed uploads, cancellations and existing trace hooks.

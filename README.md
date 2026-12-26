@@ -26,7 +26,7 @@ Open `reports/support.html` and `reports/stalled.html` in a browser. Both demos 
 * **Support** opens on the 429 response. Select **See next attempt** to inspect the successful retry.
 * **Stalled** shows a failure after HTTP 200. The model endpoint sends two pieces of a reply and stalls. The inspector shows the time since the last chunk when the read failed.
 
-This alpha targets HTTPX 0.28.1. To install the library without the local test server, run `python -m pip install .` from this directory.
+Hopweave 1.0.0 targets HTTPX 0.28.1. To install the library without the local test server, run `python -m pip install .` from this directory.
 
 ## How monitoring works
 

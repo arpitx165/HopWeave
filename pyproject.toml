@@ -4,12 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hopweave"
-version = "0.1.0a3"
+version = "1.0.0"
 description = "Local HTTPX traces, bounded metrics and standalone waterfalls for AI applications"
-readme = "README.md"
+readme = "PYPI.md"
 requires-python = ">=3.9"
 dependencies = ["httpx>=0.28.1,<0.29", "httpcore>=1.0.9,<1.1"]
 license = "MIT"
+
+[project.urls]
+Repository = "https://github.com/arpitx165/HopeWeave"
+Documentation = "https://github.com/arpitx165/HopeWeave#readme"
+Issues = "https://github.com/arpitx165/HopeWeave/issues"
 
 [project.optional-dependencies]
 demo = ["cryptography>=41"]
