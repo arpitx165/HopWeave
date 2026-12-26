@@ -148,6 +148,37 @@ footer span:last-child{white-space:nowrap}
   footer{display:block}
   footer span{display:block;margin-bottom:9px}
 }
+#connectionPanel{margin-bottom:18px;overflow:hidden}
+#connectionPanel summary{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;cursor:pointer;padding:15px 20px;list-style:none}
+#connectionPanel summary::-webkit-details-marker{display:none}
+#connectionPanel summary h2:after{content:" +";color:var(--muted)}
+#connectionPanel[open] summary h2:after{content:" −"}
+#connectionPanel .legend{padding:0}
+#connectionRows{max-height:330px;overflow-y:auto}
+.connectionRow{display:grid;grid-template-columns:1fr 1.28fr .92fr 1.85fr;gap:24px;width:100%;padding:12px 20px;text-align:left;align-items:center;border-top:1px solid #edf0f5;font-size:13px;overflow-wrap:anywhere}
+.connectionRow:hover,.connectionRow[aria-pressed=true]{background:#f4f4ff}
+.connectionRow[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent)}
+.connectionRow:focus-visible{outline-offset:-3px}
+.connectionRow strong{font-weight:585}
+.connectionRow small{display:block;font-size:12px;color:var(--sub);margin-top:3px}
+.reuse{display:grid;align-items:center;grid-template-columns:1fr auto;gap:0 10px}
+.reuse small{grid-column:1/-1}
+.usage{background:var(--gap);border-radius:5px;overflow:hidden;display:flex;height:9px}
+.suggest{color:var(--hot)}
+.connhelp{font-size:12px;color:var(--sub);border-top:1px solid var(--border);padding:10px 20px;background:#fafbff}
+#connectionFilter,.related{font-size:12px;background:#efeeff;color:#4437aa;padding:5px 9px;border-radius:5px;font-weight:550}
+#connectionFilter{margin:0 14px 10px}
+.related{width:100%;margin:9px 0}
+@media(max-width:920px){
+.connectionRow{grid-template-columns:1fr 1.05fr .9fr;gap:9px 16px}
+.insight{grid-column:1/-1}.insight small{display:inline;margin-left:6px}}
+@media(max-width:610px){
+#connectionPanel summary,.connectionRow,.connhelp{padding:12px}
+.connectionRow{grid-template-columns:1fr 1fr;font-size:12px}
+.connectionRow small{font-size:11px}
+.setup{grid-column:1/-1}.setup small{display:inline;margin-left:6px}
+#connectionRows{max-height:none}
+}
 </style>
 </head>
 <body>
@@ -171,6 +202,13 @@ footer span:last-child{white-space:nowrap}
 <div><dt><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3v.2"/></svg>Errors</dt><dd id="errors"></dd></div>
 <div><dt><svg viewBox="0 0 24 24"><path d="M3 12h5l3-9 4 18 3-9h3"/></svg>Slow calls</dt><dd id="slow"></dd></div>
 </dl>
+<details id="connectionPanel" class="panel" open>
+<summary><h2>Connection reuse</h2>
+<div class="legend"><span><i style="background:var(--wait)"></i>First seen</span>
+<span><i style="background:var(--body)"></i>Reused</span><span><i style="background:var(--gap)"></i>Unknown</span></div></summary>
+<div id="connectionRows"></div>
+<p class="connhelp">Select a service to filter the waterfall. Reuse excludes unknown calls. Setup sums observed successful connection and TLS phases.</p>
+</details>
 <div class="layout">
 <section class="panel" aria-label="HTTP waterfall" id="waterfall">
 <div class="tools"><h2>Waterfall</h2>
@@ -180,7 +218,7 @@ footer span:last-child{white-space:nowrap}
 <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
 <input type="search" id="search" aria-label="Search calls" placeholder="Find a call"></label>
 </div>
-<div class="legend" id="legend"></div>
+<button id="connectionFilter" hidden></button><div class="legend" id="legend"></div>
 <div class="list">
 <div class="grid head"><span>Operation</span><span>Status</span><div id="axis" class="axis"></div><span class="end">Duration</span></div>
 <div id="rows"></div>
@@ -253,6 +291,55 @@ function metric(id,num,sub){
   el.textContent=num;
   if(sub) add(el,"small",null," "+sub);
 }
+let serviceFilter=null, streamFilter=null;
+function pickConnection(service,stream){
+  serviceFilter=service;streamFilter=stream;mode="all";$("search").value="";filter();
+}
+function connectionPanel(){
+  const panel=$("connectionPanel"), entries=$("connectionRows");
+  const summaries=(data.connections||[]).filter(s=>s.run_id===current[0]?.run_id);
+  panel.hidden=!summaries.length;
+  entries.replaceChildren();
+  for(const s of summaries){
+    const row=add(entries,"button","connectionRow");
+    row.dataset.service=s.service;
+    row.title="Filter the waterfall by "+s.service;
+    row.onclick=()=>pickConnection(serviceFilter===s.service?null:s.service,null);
+    const label=add(row,"span","company");
+    add(label,"strong",null,s.service);
+    add(label,"small",null,s.calls+" call"+(s.calls===1?"":"s")+" · "+s.transports+" transport"+(s.transports===1?"":"s"));
+    const rate=add(row,"span","reuse");
+    const bar=add(rate,"span","usage");
+    for(const [key,name,paint] of [["first_seen","First seen","var(--wait)"],["reused","Reused","var(--body)"],["unknown","Unknown","var(--gap)"]]){
+      const seg=add(bar,"span");seg.style.background=paint;
+      seg.style.width=(100*s[key]/s.calls)+"%";seg.title=name+" · "+s[key];
+    }
+    add(rate,"strong",null,s.reuse_percent==null?"—":s.reuse_percent+"%");
+    add(rate,"small",null,s.reused+" reused · "+s.first_seen+" first seen"+(s.unknown?" · "+s.unknown+" unknown":""));
+    const setup=add(row,"span","setup");
+    add(setup,"strong",null,s.setup_coverage?s.observed_tls_handshakes+" TLS handshake"+(s.observed_tls_handshakes===1?"":"s"):"No setup trace");
+    add(setup,"small",null,s.setup_coverage?time(s.observed_setup_ms)+" setup"+(s.setup_coverage<s.calls?" · partial":""):"Summary only");
+    const note=add(row,"span","insight");
+    if(s.next_check){
+      let tag="Check reuse";
+      if(s.pool_timeouts) tag=s.pool_timeouts+" pool timeout"+(s.pool_timeouts===1?"":"s");
+      else if(s.response_close_requests||s.request_close_requests) tag="Connection: close";
+      else if(s.transports===s.calls) tag="Multiple transports";
+      add(note,"strong","suggest",tag);add(note,"small",null,s.next_check);
+    }else{
+      add(note,"strong",null,s.distinct_streams?s.distinct_streams+" observed connection"+(s.distinct_streams===1?"":"s"):"No stream identity");
+      add(note,"small",null,s.reused?"Repeated responses on a known stream.":s.unknown?"No reuse inferred for unknown calls.":"No repeated stream in this sample.");
+    }
+  }
+}
+function connectionFilter(){
+  for(const btn of $("connectionRows").children) btn.setAttribute("aria-pressed",btn.dataset.service===serviceFilter);
+  const tag=$("connectionFilter");
+  tag.hidden=!(streamFilter||serviceFilter);
+  tag.textContent=(streamFilter?"Connection "+streamFilter:serviceFilter||"")+"  ×";
+}
+$("connectionFilter").onclick=()=>pickConnection(null,null);
+
 function switchRun(){
   current=groups.get($("runs").value)||[];
   const m=data.metrics;
@@ -277,12 +364,14 @@ function switchRun(){
   metric("slow",current.filter(c=>c.slow).length,"· ≥ "+time(data.slow_ms));
   $("axis").replaceChildren();
   for(let i=0;i<=4;i++) add($("axis"),"span",null,i?time(width*i/4):"0");
+  serviceFilter=streamFilter=null;connectionPanel();
   $("search").value="";mode="all";selected=null;filter();
 }
 function filter(){
   const term=$("search").value.toLowerCase().trim();
-  shown=current.filter(c=>(mode==="all" || (mode==="error"?failed(c):c.slow)) &&
-    [c.operation,c.service,c.method,c.status,c.outcome,c.error,issues.get(c.id)?.title].join(" ").toLowerCase().includes(term));
+  connectionFilter();
+  shown=current.filter(c=>(serviceFilter===null||c.service===serviceFilter)&&(streamFilter===null||c.connection_id===streamFilter)&&(mode==="all" || (mode==="error"?failed(c):c.slow)) &&
+    [c.operation,c.service,c.method,c.status,c.outcome,c.error,c.transport_id,c.connection_id,c.connection_use,issues.get(c.id)?.title].join(" ").toLowerCase().includes(term));
   const rows=$("rows");rows.replaceChildren();
   for(const tab of document.querySelectorAll("[data-mode]")) tab.setAttribute("aria-pressed",tab.dataset.mode===mode);
   if(!shown.includes(selected)){
@@ -294,7 +383,7 @@ function filter(){
     row.title=c.operation+" · "+c.service+" · started at "+time(c.offset_ms-base);
     row.setAttribute("aria-pressed",c===selected);
     const op=add(row,"span","operation");add(op,"strong",null,c.operation);
-    add(op,"small",null,c.method+" · "+c.service+(c.attempt>1?" · Try "+c.attempt:""));
+    add(op,"small",null,c.method+" · "+(c.connection_id?c.connection_id+" · ":"")+c.service+(c.attempt>1?" · Try "+c.attempt:""));
     add(row,"span",badge(c),code(c));
     const track=add(row,"span","track");
     const band=add(track,"span","band");
@@ -338,6 +427,7 @@ function details(){
     const hint=add(panel,"div","note warn");
     add(hint,"strong",null,error?.title || "Response closed early");
     if(error?.since_last_chunk_ms!=null) add(hint,"p",null,"HTTP "+c.status+" · "+c.chunks+" chunk"+(c.chunks===1?"":"s")+" read. The timeout occurred "+time(error.since_last_chunk_ms)+" after the last chunk.");
+    if(c.partial && c.declared_response_bytes!=null) add(hint,"p",null,c.received_bytes+" of "+c.declared_response_bytes+" declared bytes observed.");
     add(hint,"p",null,error?.next_check || "Only part of the response was observed. Check whether the caller intended to stop reading.");
   }
   if(retry||prev){
@@ -349,10 +439,25 @@ function details(){
     const jump=add(msg,"button",null,(prev?"See failure":"See next attempt")+" →");
     jump.style.cssText="margin-top:6px;color:var(--accent);font-weight:600";
     jump.onclick=()=>{
-      selected=prev?a:b;mode="all";$("search").value="";filter();
+      selected=prev?a:b;serviceFilter=streamFilter=null;mode="all";$("search").value="";filter();
       $("row-"+selected.id).focus({preventScroll:true});
       if(!matchMedia("(max-width:970px)").matches) $("row-"+selected.id).scrollIntoView({block:"nearest"});
     };
+  }
+  if(c.transport_id){
+    line("Transport",c.transport_id,null,"sep");
+    line("Connection",c.connection_id?c.connection_id+" · "+(c.connection_use==="reused"?"Reused":"First seen"):"Unknown");
+    if(c.http2_stream_id!=null) line("HTTP/2 stream",c.http2_stream_id);
+    if(c.connection_ordinal>1){
+      line("Response on stream","#"+c.connection_ordinal);
+      line("Since first seen",time(c.connection_age_ms));
+    }
+    if(c.close_requested_by) line("Close requested by",c.close_requested_by);
+    if(c.connection_id){
+      const count=current.filter(v=>v.connection_id===c.connection_id).length;
+      const related=add(panel,"button","related",streamFilter?"Clear connection filter":"Show "+count+" call"+(count===1?"":"s")+" on "+c.connection_id);
+      related.onclick=()=>pickConnection(null,streamFilter?null:c.connection_id);
+    }
   }
   line("Total duration",time(c.duration_ms),null,"total sep");
   const totals=paint(add(panel,"div","scale"),c);
@@ -365,6 +470,7 @@ function details(){
   if(c.chunks>1&&c.last_chunk_ms!=null) line("Last body chunk",time(c.last_chunk_ms));
   line("Chunks read",c.chunks);
   line("Bytes received",bytes(c.received_bytes));
+  if(c.declared_response_bytes!=null) line("Declared body",bytes(c.declared_response_bytes));
   for(const [key,val] of Object.entries(c.response_headers)) line(key,val);
   if(c.slow&&!error){
     const f=data.findings.find(f=>f.call_id===c.id&&f.kind==="slow");

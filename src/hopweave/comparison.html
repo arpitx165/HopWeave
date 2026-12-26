@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hopweave · Compare runs</title>
+<style>
+:root{color-scheme:light;--ink:#162038;--muted:#586881;--line:#dfe5ee;--purple:#5442c1;--green:#08735a;--red:#b53828;--base:#715ad9;--now:#119982}
+*{box-sizing:border-box}
+body{margin:0;background:#f6f8fc;color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{margin:auto;width:min(1150px,94%)}
+header{border-bottom:1px solid var(--line);background:white}
+header .wrap,.flex,.heading,.brands,.line,.keys,.chart label{display:flex;gap:12px;align-items:center;justify-content:space-between}
+header .wrap{height:66px}
+.brands{font-size:19px;font-weight:680;letter-spacing:-.5px;gap:8px}
+.brands span{color:var(--muted);font-size:14px;font-weight:450;border-left:1px solid var(--line);padding-left:15px;margin-left:8px;letter-spacing:0}
+svg{width:30px;height:30px;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:4.6}
+button{cursor:pointer;font:inherit;border:0;background:none;color:inherit;overflow-wrap:anywhere}
+button:focus-visible{outline:3px solid #a190ef;outline-offset:-3px}
+#download{color:white;background:var(--purple);border-radius:8px;padding:9px 14px;font-size:13px;font-weight:580}
+#download:hover{background:#43339e}
+.heading{margin:27px 0 20px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
+h1{font-size:29px;letter-spacing:-1px;margin-top:3px}
+h2{font-size:20px;letter-spacing:-.55px}
+h3{font-size:15px;letter-spacing:-.25px}
+.label{font-size:11px;text-transform:uppercase;font-weight:650;color:var(--muted);letter-spacing:1.2px}
+.sub,small,footer{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.pill{display:inline-block;font-size:12px;font-weight:600;color:var(--green);background:#e2f6ee;border-radius:6px;padding:4px 8px}
+.bad{background:#ffede9;color:var(--red)}
+.note{background:#fff2db;color:#8c5000}
+.card{background:white;border:1px solid var(--line);border-radius:13px;overflow:hidden;box-shadow:0 3px 7px #14244803;min-width:0}
+.summary{display:grid;grid-template-columns:1fr 1fr 1fr;margin-bottom:19px;padding:17px 0}
+.summary div{padding:0 23px}
+.summary div+div{border-left:1px solid var(--line)}
+.summary strong{display:block;font-size:26px;letter-spacing:-.6px}
+.summary small{display:block}
+#warning{padding:13px 17px;margin-bottom:15px;border-radius:10px}
+main .layout{display:grid;grid-template-columns:minmax(245px,30%) minmax(0,1fr);gap:18px;align-items:start}
+nav h3{padding:18px}
+#rows button{display:block;text-align:left;width:100%;padding:15px 18px;border-top:1px solid #ebedf3}
+#rows button:hover{background:#f7f9fd}
+#rows button[aria-pressed=true]{background:#f0eeff;box-shadow:inset 3px 0 var(--purple)}
+#rows button strong{font-size:15px;display:block}
+#rows button small{display:block;margin:3px 0 9px}
+#rows button .pill{padding:2px 7px}
+#detail{padding:21px 23px}
+.flex{align-items:start;flex-wrap:wrap}
+.callout{border-radius:8px;margin-top:15px;padding:13px 15px;background:#f4f6fb;overflow-wrap:anywhere}
+.callout.fail{background:#fff3ee;color:#873b27}
+.callout p{margin-top:3px;font-size:13px}
+.line{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:8px;padding:9px 0;border-bottom:1px solid #edf0f4;overflow-wrap:anywhere;font-size:13px}
+.line span:first-child{color:var(--muted)}
+.line span:not(:first-child){font-weight:550}
+.line span.problem{color:var(--red)}
+.line.first{margin-top:11px;font-weight:640}
+i{display:inline-block;height:9px;width:9px;border-radius:3px;margin-right:6px;flex:none}
+.keys{justify-content:flex-start;gap:19px;font-size:12px;color:var(--muted)}
+.chart{margin:18px 0}
+.chart label{margin:10px 0 4px;font-size:13px}
+.bar{height:8px;background:#eff2f8;overflow:hidden;border-radius:3px;margin-bottom:4px}
+.bar b{display:block;height:100%;border-radius:3px}
+footer{padding:20px 0 25px}
+[hidden]{display:none!important}
+@media(max-width:740px){main .layout{grid-template-columns:minmax(0,1fr);gap:12px}.brands span{display:none}.heading{margin:17px 0;gap:7px}h1{font-size:25px}.summary div{padding:0 10px}.summary strong{font-size:21px}.summary small{font-size:11px}.summary{padding:13px 0;margin-bottom:14px}#detail{padding:15px 13px}.line{font-size:12px;grid-template-columns:1fr 1fr 1fr}#rows button{padding:9px 14px;display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:6px}#rows button .pill{grid-area:1/2/3/3;max-width:125px}#rows button small{margin:0}nav h3{padding:12px 14px}.wrap{width:94%}.keys{gap:9px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="brands">
+<svg viewBox="0 0 32 32" aria-hidden="true">
+<path d="M4 21V10a5 5 0 0 1 10 0v12a5 5 0 0 0 10 0v-5" stroke="#10a790"/>
+<path d="M8 24v-6a5 5 0 0 1 10 0v4a5 5 0 0 0 10 0V8" stroke="#5944d7"/>
+</svg>Hopweave<span>Compare runs</span></div>
+<button id="download">Export JSON</button></div></header>
+<main class="wrap">
+<div class="heading"><div><div class="label">Baseline vs. current</div><h1 id="title"></h1></div><span id="verdict"></span></div>
+<div class="summary card" id="summary"></div>
+<div class="note" id="warning" hidden></div>
+<div class="layout">
+<nav class="card" aria-label="Compare operations"><h3>Operations</h3><div id="rows"></div></nav>
+<section id="detail" class="card" aria-live="polite"></section>
+</div>
+<footer>Groups use service, operation and HTTP method. Times include delays between reads. This report contains no live connections.</footer>
+</main>
+<script type="application/json" id="trace">__HOP_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const d=JSON.parse($("trace").textContent);
+const missing=d.verdict==="inconclusive";
+const fmt=n=>n==null?"—":(Number(n.toFixed(2))+" ms");
+function add(el,tag,cls="",txt){
+ const child=document.createElement(tag);child.className=cls;
+ if(txt!=null)child.textContent=txt;el.append(child);return child;
+}
+const labels={missing_operation:"Missing operation",new_operation:"New operation",incomplete_2xx:"Incomplete 2xx",
+ more_failures:"More failures",fewer_failures:"Fewer failures",slower:"Slower",limited_coverage:"Limited coverage",
+ status_counts_changed:"Statuses changed",outcomes_changed:"Outcomes changed",call_count_changed:"Call count changed"};
+function label(r){return labels[r.flags.find(f=>["missing_operation","incomplete_2xx","more_failures","slower"].includes(f))||r.flags[0]]||"No flagged change";}
+function dot(el,key){add(el,"i").style.background="var(--"+key+")";}
+const num=d.regressions;
+$("title").textContent=missing?"Comparison inconclusive":num?num+" operation"+(num===1?"":"s")+" regressed":"No new regressions detected";
+$("verdict").className="pill "+(missing?"note":num?"bad":"");
+$("verdict").textContent=missing?"Review coverage":num?"Review required":"Within budget";
+function metric(name,val,note){const el=add($("summary"),"div");add(el,"small","",name);add(el,"strong","",val);add(el,"small","",note);}
+for(const key of ["baseline","current"]){
+ const snap=d[key];
+ metric(key==="baseline"?"Baseline calls":"Current calls",snap.retained,"of "+snap.started+" retained");
+}
+const partial=d.operations.reduce((n,r)=>n+(r.current?.incomplete_2xx||0),0);
+metric("Incomplete 2xx",partial,"in current trace");
+if(missing){
+ $("warning").hidden=false;
+ $("warning").textContent="Both snapshots must include every call. "+
+ ["baseline","current"].map(k=>k+" · "+d[k].skipped+" skipped, "+d[k].evicted+" evicted, "+d[k].in_flight+" open").join(" / ")+". Use a non-empty baseline and current trace.";
+}
+function detail(row){
+ const panel=$("detail");panel.replaceChildren();
+ const a=row.baseline,b=row.current,x=a?.example,y=b?.example;
+ const head=add(panel,"div","flex");const title=add(head,"div");add(title,"h2","",row.operation);
+ add(title,"p","sub",row.method+" · "+row.service);
+ add(head,"span","pill "+(missing?"note":row.regression?"bad":""),label(row));
+ const message=add(panel,"div","callout "+(row.regression?"fail":""));
+ let titleText=label(row),hint="The examples below prioritize incomplete 2xx responses, then failures, then the longest call.";
+ if(missing){titleText="Observed calls only";hint="No pass or regression is inferred from partial coverage.";}
+ else if(row.flags.includes("incomplete_2xx")){
+   titleText="HTTP "+y.status+" · The body did not finish";
+   const size=y.declared_response_bytes==null?y.received_bytes+" bytes observed":y.received_bytes+" of "+y.declared_response_bytes+" declared bytes observed";
+   hint=size+". "+row.next_check;
+ }else if(!b){hint="Check whether this operation was skipped, renamed or moved to a different service.";}
+ else if(!a){hint="There is no baseline sample for this operation.";}
+ else if(row.flags.includes("slower")){hint="Median duration increased by "+fmt(row.delta_ms)+", above the "+fmt(d.max_slowdown_ms)+" budget.";}
+ else if(row.flags.includes("more_failures")){hint="Review the failure phase and exception in the current trace.";}
+ add(message,"strong","",titleText);add(message,"p","",hint);
+ function line(name,u,v,problem=false,first=false){
+   const l=add(panel,"div","line"+(first?" first":""));
+   add(l,"span","",name);add(l,"span","",u??"—");add(l,"span",problem?"problem":"",v??"—");
+ }
+ line("Measurement","Baseline","Current",false,true);
+ line("Calls",a?.count,b?.count);
+ line("Failed or partial",a?.failed,b?.failed,row.regression&&b?.failed>0);
+ line("Median duration",fmt(a?.median_ms),fmt(b?.median_ms),row.flags.includes("slower"));
+ line("Example call",x?"#"+x.id:"—",y?"#"+y.id:"—",false,true);
+ line("HTTP status",x?.status,y?.status);
+ line("Outcome",x?.outcome,y?.outcome,!!y&&(y.partial||y.error));
+ line("Final stage",x?.stage,y?.stage);
+ line("Exception",x?.error,y?.error,!!y?.error);
+ line("Bytes received",x?.received_bytes,y?.received_bytes);
+ line("Declared bytes",x?.declared_response_bytes,y?.declared_response_bytes);
+ line("Body chunks",x?.chunks,y?.chunks);
+ line("Last chunk",fmt(x?.last_chunk_ms),fmt(y?.last_chunk_ms));
+ const chart=add(panel,"div","chart"),heading=add(chart,"div","flex");
+ add(heading,"h3","","Example timings");
+ const keys=add(heading,"div","keys");
+ for(const k of ["base","now"]){const tag=add(keys,"span");dot(tag,k);tag.append(k==="base"?"Baseline":"Current");}
+ const timings=[["Headers ready",x?.headers_ms,y?.headers_ms],["First body chunk",x?.first_chunk_ms,y?.first_chunk_ms],
+ ["Call duration",x?.duration_ms,y?.duration_ms]];
+ const max=Math.max(x?.duration_ms||0,y?.duration_ms||0,.001);
+ for(const [name,f,g] of timings){
+  if(f==null&&g==null)continue;
+  const l=add(chart,"label");l.append(name);add(l,"span","sub",fmt(f)+" / "+fmt(g));
+  for(const [key,n] of [["base",f],["now",g]]){
+   const bar=add(add(chart,"div","bar"),"b");
+   bar.style.width=100*(n||0)/max+"%";bar.style.background="var(--"+key+")";
+  }
+ }
+ add(panel,"p","sub","Each column shows one example from its group. Incomplete 2xx responses take priority, then failures, then duration. A missing value is shown as —.");
+}
+const rows=$("rows");
+d.operations.forEach((r,i)=>{
+ const btn=add(rows,"button");
+ add(btn,"strong","",r.operation);add(btn,"small","",r.method+" · "+r.service);
+ add(btn,"span","pill "+(missing?"note":r.regression?"bad":""),label(r));
+ btn.setAttribute("aria-pressed",i===0);
+ btn.onclick=()=>{for(const other of rows.children) other.setAttribute("aria-pressed",other===btn);detail(r);
+ if(matchMedia("(max-width:740px)").matches)$("detail").scrollIntoView({block:"start"});};
+});
+if(d.operations.length)detail(d.operations[0]);else add($("detail"),"p","","No completed calls to compare.");
+$("download").onclick=()=>{
+ const a=document.createElement("a"),url=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:"application/json"}));
+ a.href=url;a.download="hopweave-comparison.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+</script>
+</body></html>

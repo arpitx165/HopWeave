@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hopweave"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Local HTTPX traces, bounded metrics and standalone waterfalls for AI applications"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -15,7 +15,7 @@ license = "MIT"
 demo = ["cryptography>=41"]
 test = ["pytest>=8,<10", "cryptography>=41", "prometheus-client>=0.20", "httpx[http2]>=0.28.1,<0.29"]
 [tool.setuptools.package-data]
-hopweave = ["viewer.html"]
+hopweave = ["viewer.html", "comparison.html"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

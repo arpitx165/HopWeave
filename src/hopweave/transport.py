@@ -8,6 +8,7 @@ from time import perf_counter_ns
 import httpx
 
 from .monitor import METHODS, Monitor
+from .connections import requests_close
 
 _PHASE = {
     "connect_tcp": "connect",
@@ -38,7 +39,12 @@ def _outcome(error, status, partial):
 
 
 class _Call:
-    def __init__(self, monitor, request):
+    def __init__(self, monitor, request, transport_id):
+        self.transport_id = transport_id
+        self.connection_id = self.connection_ordinal = self.connection_age_ms = None
+        self.connection_use = "unknown"
+        self.close_requested_by = self.http2_stream_id = None
+        self.request_close = requests_close(request.headers)
         self.mon = monitor
         self.scope = monitor._scope.get()
         self.service = self.scope.service or monitor._hosts.get(
@@ -52,7 +58,7 @@ class _Call:
             else bool(monitor._capacity and self.scope.sampled)
         )
         self.status = self.version = self.headers_at = self.first_chunk = self.last_chunk = None
-        self.request_size = None
+        self.request_size = self.response_size = None
         self.headers = None
         self.received = self.chunks = 0
         self.finished = self.truncated = False
@@ -94,12 +100,42 @@ class _Call:
 
     def response(self, response, wrapper):
         self.headers_at = self.ms()
+        stream = response.extensions.get("network_stream")
+        observed = self.mon._connections.observe(stream)
+        if observed is not None:
+            self.connection_id, self.connection_ordinal, self.connection_age_ms = observed
+            self.connection_use = "first_seen" if self.connection_ordinal == 1 else "reused"
         status = response.status_code
         self.status = status if type(status) is int and 100 <= status <= 599 else None
         if self.sampled:
+            # Count encoded body bytes, before HTTPX applies content decoding.
+            # HEAD and 304 can advertise the size of an absent representation.
+            if (
+                self.status is not None
+                and self.status >= 200
+                and self.status not in (204, 205, 304)
+                and self.method != "HEAD"
+                and not (self.method == "CONNECT" and self.status < 300)
+                and "transfer-encoding" not in response.headers
+            ):
+                length = response.headers.get("content-length", "").strip()
+                if len(length) <= 18 and length.isascii() and length.isdecimal():
+                    self.response_size = int(length)
             version = response.extensions.get("http_version", b"")
             if version in (b"HTTP/1.0", b"HTTP/1.1", b"HTTP/2", b"HTTP/3"):
                 self.version = version.decode("ascii")
+            if self.version == "HTTP/2":
+                h2_id = response.extensions.get("stream_id")
+                if type(h2_id) is int and 0 < h2_id < 2**31:
+                    self.http2_stream_id = h2_id
+            if self.version in ("HTTP/1.0", "HTTP/1.1"):
+                from_response = requests_close(response.headers)
+                if self.request_close or from_response:
+                    self.close_requested_by = (
+                        "both"
+                        if self.request_close and from_response
+                        else ("request" if self.request_close else "response")
+                    )
             if self.mon._headers:
                 self.headers = {
                     h: response.headers[h][:128]
@@ -163,6 +199,13 @@ class _Call:
                 scheme=self.scheme,
                 status=self.status,
                 http_version=self.version,
+                transport_id=self.transport_id,
+                connection_id=self.connection_id,
+                connection_use=self.connection_use,
+                connection_ordinal=self.connection_ordinal,
+                connection_age_ms=self.connection_age_ms,
+                http2_stream_id=self.http2_stream_id,
+                close_requested_by=self.close_requested_by,
                 outcome=outcome,
                 error=error_type,
                 slow=slow,
@@ -178,11 +221,21 @@ class _Call:
                 chunks=self.chunks,
                 received_bytes=self.received,
                 declared_request_bytes=self.request_size,
+                declared_response_bytes=self.response_size,
                 response_headers=self.headers or {},
                 phases=self.intervals or [],
                 phases_truncated=self.truncated,
             )
-        m._end(self.service, end, outcome, self.status, self.received, span)
+        m._end(
+            self.service,
+            end,
+            outcome,
+            self.status,
+            self.received,
+            span,
+            self.connection_use,
+            isinstance(error, httpx.PoolTimeout),
+        )
 
 
 def _traced(request, call, is_async):
@@ -265,9 +318,10 @@ class Transport(httpx.BaseTransport):
 
     def __init__(self, monitor: Monitor, inner: httpx.BaseTransport):
         self.monitor, self.inner = monitor, inner
+        self._transport_id = monitor._connections.transport_id()
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        call = _Call(self.monitor, request)
+        call = _Call(self.monitor, request, self._transport_id)
         try:
             response = self.inner.handle_request(_traced(request, call, False))
             return call.response(response, _SyncBody)
@@ -291,9 +345,10 @@ class AsyncTransport(httpx.AsyncBaseTransport):
 
     def __init__(self, monitor: Monitor, inner: httpx.AsyncBaseTransport):
         self.monitor, self.inner = monitor, inner
+        self._transport_id = monitor._connections.transport_id()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        call = _Call(self.monitor, request)
+        call = _Call(self.monitor, request, self._transport_id)
         try:
             response = await self.inner.handle_async_request(_traced(request, call, True))
             return call.response(response, _AsyncBody)

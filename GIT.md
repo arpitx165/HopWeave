@@ -30,10 +30,14 @@ python -m pip install -e '.[test]'
 | [README.md](README.md) | Installation, usage, privacy settings and limits |
 | [PLAN.md](PLAN.md) | Original problem, design decisions and next milestones |
 | [TRACE.md](TRACE.md) | JSON contract and timing semantics |
+| [src/hopweave/connections.py](src/hopweave/connections.py) | Connection identity, reuse and diagnostic hints |
 | [src/hopweave/monitor.py](src/hopweave/monitor.py) | Public client factories, sampling, run context and metrics |
 | [src/hopweave/transport.py](src/hopweave/transport.py) | HTTPX adapters, phase capture and response streams |
 | [src/hopweave/report.py](src/hopweave/report.py) | Findings, HTML rendering and Prometheus output |
 | [src/hopweave/viewer.html](src/hopweave/viewer.html) | Offline inspector template |
+| [src/hopweave/compare.py](src/hopweave/compare.py) | Snapshot comparisons and regression checks |
+| [src/hopweave/comparison.html](src/hopweave/comparison.html) | Offline side-by-side comparison |
+| [examples/compare_runs.py](examples/compare_runs.py) | A complete HTTP 200 compared with a truncated 200 |
 | [examples/demo.py](examples/demo.py) | Local HTTPS scenarios |
 | [tests/](tests/) | API, privacy, lifecycle and socket tests |
 | [benchmarks/local.py](benchmarks/local.py) | In-memory overhead benchmark |
@@ -54,12 +58,14 @@ Reproduce the issue in a test, change the relevant code, then check behavior and
 python -m pytest -q
 python examples/demo.py reports/support
 python examples/demo.py --timeout reports/stalled
+python examples/compare_runs.py
+python examples/connections.py
 git status --short
 git diff --check
 git diff
 ```
 
-The full suite needs a loopback socket. In a restricted environment, run `python -m pytest -q tests/test_monitor.py tests/test_streams.py` and run the loopback tests separately before release. For transport changes, compare `python benchmarks/local.py` on the same machine before and after the change.
+The full suite needs a loopback socket. In a restricted environment, run `python -m pytest -q tests/test_monitor.py tests/test_streams.py tests/test_comparison.py tests/test_connections.py` and run the loopback tests separately before release. For transport changes, compare `python benchmarks/local.py` on the same machine before and after the change.
 
 For an example change limited to stream handling and its tests, stage those paths explicitly.
 

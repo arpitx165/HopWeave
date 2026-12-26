@@ -77,11 +77,12 @@ class Handler(BaseHTTPRequestHandler):
             "/policy?retry": 0.102,
             "/shipment": 0.078,
             "/compose": 0.084,
+            "/truncated": 0.084,
             "/draft": 0.041,
         }
         time.sleep(pause.get(path, 0))
         status = 429 if path == "/policy" else 200
-        streaming = path in ("/compose", "/stall")
+        streaming = path in ("/compose", "/stall", "/truncated")
         if streaming:
             parts = [
                 b"data: " + text + b"\n\n"
@@ -99,11 +100,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
         self.send_header("Content-Length", str(sum(map(len, parts))))
+        if path == "/close":
+            self.send_header("Connection", "close")
+            self.close_connection = True
         if status == 429:
             self.send_header("Retry-After", "0")
         try:
             self.end_headers()
             for i, part in enumerate(parts):
+                if path == "/truncated" and i == 2:
+                    self.close_connection = True
+                    return
                 if i:
                     time.sleep(0.65 if path == "/stall" and i == 2 else 0.044)
                 self.wfile.write(part)

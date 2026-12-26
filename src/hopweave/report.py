@@ -5,12 +5,12 @@ from importlib.resources import files
 from itertools import accumulate
 
 
-def render(snapshot):
+def render(snapshot, template="viewer.html"):
     data = json.dumps(snapshot, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     data = data.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
     return (
         files("hopweave")
-        .joinpath("viewer.html")
+        .joinpath(template)
         .read_text(encoding="utf-8")
         .replace("__HOP_DATA__", data, 1)
     )
@@ -46,6 +46,23 @@ def exposition(m):
                 'hopweave_calls_total{service="%s",outcome="%s"} %d'
                 % (_esc(s["service"]), outcome, n)
             )
+    family(
+        "connection_uses_total", "counter", "Finished calls by observed network stream identity."
+    )
+    for s in m["services"]:
+        for state, n in s["connection_uses"].items():
+            lines.append(
+                'hopweave_connection_uses_total{service="%s",state="%s"} %d'
+                % (_esc(s["service"]), state, n)
+            )
+    family(
+        "pool_timeouts_total", "counter", "Calls that timed out waiting for a pooled connection."
+    )
+    for s in m["services"]:
+        lines.append(
+            'hopweave_pool_timeouts_total{service="%s"} %d'
+            % (_esc(s["service"]), s["pool_timeouts"])
+        )
     family("received_bytes_total", "counter", "Observed response bytes before content decoding.")
     for s in m["services"]:
         lines.append(
@@ -138,6 +155,16 @@ def findings(calls):
 def guidance(call):
     """Static hints separate follow-up checks from facts."""
     err, status = call["error"], call["status"]
+    if err in ("ReadError", "RemoteProtocolError") and call["partial"]:
+        return dict(
+            title="Response body interrupted",
+            next_check="Compare received bytes with the declared length. Check upstream and proxy logs for a stream interruption.",
+        )
+    if err == "RemoteProtocolError" and status is None:
+        return dict(
+            title="No valid response headers",
+            next_check="Check for a disconnect or an invalid HTTP response before headers arrived.",
+        )
     if err == "ReadTimeout" and call["last_chunk_ms"] is not None:
         return dict(
             title="Read timed out during the body",

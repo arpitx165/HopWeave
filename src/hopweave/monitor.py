@@ -19,6 +19,8 @@ from uuid import uuid4
 
 import httpx
 
+from .connections import ConnectionTracker, reuse_percent, summarize
+
 # Inclusive upper bounds, in milliseconds. One overflow bucket.
 BOUNDS = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000)
 CATEGORIES = (
@@ -69,8 +71,12 @@ class _Metric:
     received: int = 0
     slow: int = 0
     statuses: dict = field(default_factory=dict)
+    connection_uses: dict = field(default_factory=lambda: dict(first_seen=0, reused=0, unknown=0))
+    pool_timeouts: int = 0
 
-    def record(self, elapsed, outcome, status, received, slow):
+    def record(self, elapsed, outcome, status, received, slow, connection_use, pool_timeout):
+        self.connection_uses[connection_use] += 1
+        self.pool_timeouts += int(pool_timeout)
         self.counts[outcome] += 1
         self.buckets[bisect_left(BOUNDS, elapsed)] += 1
         self.total_ms += elapsed
@@ -90,6 +96,11 @@ class _Metric:
             max_ms=round(self.max_ms, 4),
             received_bytes=self.received,
             slow=self.slow,
+            connection_uses=self.connection_uses.copy(),
+            reuse_percent=reuse_percent(
+                self.connection_uses["first_seen"], self.connection_uses["reused"]
+            ),
+            pool_timeouts=self.pool_timeouts,
             buckets=self.buckets.copy(),
         )
 
@@ -108,6 +119,7 @@ class Monitor:
         capacity: int = 512,
         sample_rate: float = 1.0,
         max_services: int = 32,
+        max_tracked_connections: int = 1024,
         slow_ms: float = 500,
         keep_errors: bool = True,
         keep_slow: bool = True,
@@ -123,6 +135,7 @@ class Monitor:
             raise ValueError("capacity must be >= 0 and max_services >= 1")
         if not 0 <= sample_rate <= 1 or not math.isfinite(slow_ms) or slow_ms <= 0:
             raise ValueError("sample_rate must be 0..1 and slow_ms finite and positive")
+        self._connections = ConnectionTracker(max_tracked_connections)
         self._capacity = capacity
         self._sample_rate = sample_rate
         self._slow_ms = slow_ms
@@ -199,7 +212,9 @@ class Monitor:
             self._peak = max(self._peak, self._in_flight)
             return self._started
 
-    def _end(self, service, elapsed, outcome, status, received, span):
+    def _end(
+        self, service, elapsed, outcome, status, received, span, connection_use, pool_timeout
+    ):
         with self._lock:
             self._in_flight -= 1
             if service not in self._series:
@@ -208,7 +223,13 @@ class Monitor:
                 if service not in self._series:
                     self._series[service] = _Metric()
             self._series[service].record(
-                elapsed, outcome, status, received, elapsed >= self._slow_ms
+                elapsed,
+                outcome,
+                status,
+                received,
+                elapsed >= self._slow_ms,
+                connection_use,
+                pool_timeout,
             )
             if span is not None:
                 self._evicted += int(len(self._spans) == self._capacity)
@@ -251,22 +272,65 @@ class Monitor:
             metrics=metrics,
             calls=copy.deepcopy(spans),
             findings=findings(spans),
+            connections=summarize(spans),
         )
 
     def save(self, stem) -> tuple[Path, Path]:
         """Write a JSON document and an offline HTML report. Call outside the hot path."""
+        return self._write_snapshot(stem, self.snapshot())
+
+    @staticmethod
+    def _write_snapshot(stem, snap):
         from .report import render
 
         stem = Path(stem)
         stem.parent.mkdir(parents=True, exist_ok=True)
         raw, view = Path(str(stem) + ".json"), Path(str(stem) + ".html")
-        snap = self.snapshot()
         raw.write_text(
             json.dumps(snap, indent=2, ensure_ascii=True, allow_nan=False) + "\n",
             encoding="utf-8",
         )
         view.write_text(render(snap), encoding="utf-8")
         return raw, view
+
+    @contextmanager
+    def record(self, stem, *, baseline=None, max_slowdown_ms=None, check=False):
+        """Save on context exit, even on an exception. Use a fresh monitor per scenario.
+
+        A baseline adds a second pair of files suffixed -diff. The optional check
+        verifies the comparison after writing. Application exceptions take precedence.
+        """
+        from .compare import compare
+
+        if baseline is None and (check or max_slowdown_ms is not None):
+            raise ValueError("A comparison requires a baseline")
+        if baseline is not None and not isinstance(baseline, dict):
+            outputs = {
+                Path(str(stem) + suffix).resolve()
+                for suffix in (".json", ".html", "-diff.json", "-diff.html")
+            }
+            if Path(baseline).resolve() in outputs:
+                raise ValueError("Use an output path different from the baseline")
+        original = None
+        try:
+            yield self
+        except BaseException as exc:
+            original = exc
+            raise
+        finally:
+            try:
+                snapshot = self.snapshot()
+                self._write_snapshot(stem, snapshot)
+                if baseline is not None:
+                    diff = compare(baseline, snapshot, max_slowdown_ms=max_slowdown_ms)
+                    diff.save(str(stem) + "-diff")
+                    if check and original is None:
+                        diff.assert_no_regressions()
+            except Exception as report_error:
+                if original is None:
+                    raise
+                if hasattr(original, "add_note"):
+                    original.add_note("Hopweave report failed: " + type(report_error).__name__)
 
     def assert_healthy(self, *, max_errors: int = 0, max_slow: int | None = None):
         """Test gate over all completed traffic, independent of trace sampling."""
