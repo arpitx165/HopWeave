@@ -8,6 +8,22 @@ A support assistant calls a model, queries three tools in parallel and streams a
 
 The first users are Python developers debugging outbound API calls in AI applications, SDKs and backend services. The first place to earn their trust is a failing integration test. We can evaluate production use once we have measured the overhead under sustained load.
 
+## Unreleased changes
+
+The published 1.0.0 package covers the timeline and comparison workflows. This checkout adds aggregate reporting and endpoint sampling. The package version stays at 1.0.0 until the next release is prepared.
+
+| Change | How to verify it |
+| --- | --- |
+| Group completed calls by service, HTTP method and operation. Report count, mean, P50, P95, P99, P99.9 and maximum for all, slow and failed calls. | [Latency tests](tests/test_latency.py) check known ranks, overlap, overflow and zero retention. |
+| Select traces by declared path, keep one shared capacity and show retained counts beside each endpoint. | [Sampling tests](tests/test_path_sampling.py) cover template matching, overrides, eviction, label privacy and JSON round trips. |
+| Show connection totals alongside latency. Separate all-call reuse and pool timeouts from sampled TLS, setup and close signals. | [Local HTTPS check](examples/e2e.py) and [automated test](tests/test_e2e.py) verify pooling, reconnects, a 429 retry and a response interrupted after HTTP 200. |
+| Separate service counters, latency histograms and sampling policy. Share the HTML and JSON writer across the three views. | Run the full suite. Health gates and Prometheus use counters without computing endpoint percentiles. |
+| Ship the aggregate template and document the offline workflow. | Check the [four report screenshots](README.md#verify-the-client-end-to-end), [trace contract](TRACE.md#aggregate-latency) and [package contents](GIT.md#build-locally). |
+
+**Acceptance check.** Run `python examples/e2e.py` from a checkout with the demo dependencies. Expect 1,009 completed local HTTPS requests, two intentional failures, 13 retained traces and zero unfinished calls. The one HTML file embeds the same snapshot as the JSON file. The four screenshots come from this scenario.
+
+The [aggregate benchmark](benchmarks/aggregate.py) exercises 100,000 in-memory calls with either zero retention or a shared limit of 100 traces. Sustained network throughput at 100,000 requests per second remains unverified.
+
 ## Design decisions
 
 | Decision | Why we chose it | Trade-off |
@@ -31,21 +47,25 @@ flowchart TD
     Transport["Sync or async transport"] -->|Start| Call["Per-call recorder"]
     Core["httpcore trace events"] -->|Sampled phases| Call
     Body["Response stream wrapper"] -->|Chunks, errors and close| Call
-    Call -->|Every call| Stats["Counters and latency buckets"]
-    Call -->|Selected completed calls| Ring["Bounded trace buffer"]
-    Stats --> Snapshot["Snapshot and findings"]
-    Ring --> Snapshot
-    Stats --> Budget["Test assertions"]
+    Call -->|Every call| Stats["Service counters and connection observations"]
+    Call -->|Aggregate mode| Latency["All, slow and failed histograms by path"]
+    Call -->|Selected calls| Samples["Bounded timeline or endpoint queues"]
+    Stats --> Snapshot["Monitor snapshot and retained findings"]
+    Latency --> Snapshot
+    Samples --> Snapshot
+    Stats --> Budget["Health assertions"]
     Stats -.->|Optional| Text["Prometheus text"]
-    Snapshot -->|monitor.save| Files["Offline HTML and JSON"]
+    Snapshot -->|record or save| Files["Standalone HTML and JSON"]
 
     classDef retained fill:#eaf7f3,stroke:#14836c,color:#103f36
     classDef output fill:#efedff,stroke:#6552ba,color:#332768
-    class Stats,Ring retained
+    class Stats,Samples,Latency retained
     class Files,Budget,Text output
 ```
 
-[transport.py](src/hopweave/transport.py) observes the call and stream. [monitor.py](src/hopweave/monitor.py) owns the counters, sampling and retention. [report.py](src/hopweave/report.py) derives findings and embeds the snapshot in [viewer.html](src/hopweave/viewer.html). Prometheus text uses only the aggregate metrics. The application owns any scrape endpoint.
+[Monitor](src/hopweave/monitor.py) creates clients, scopes labels and synchronizes updates. The [transport](src/hopweave/transport.py) observes calls and responses. [Metrics](src/hopweave/metrics.py) counts every call and updates [latency distributions](src/hopweave/latency.py) in aggregate mode. The [sampler](src/hopweave/sampling.py) decides which calls to trace and retains them under the same group keys as the latency rows.
+
+A snapshot captures counters, histogram bins and trace references under one lock. Percentile calculation and rendering happen after releasing it. The [report writer](src/hopweave/report.py) embeds JSON in the [timeline](src/hopweave/viewer.html), [aggregate report](src/hopweave/summary.html) or [comparison](src/hopweave/comparison.html). The application owns any optional Prometheus scrape endpoint.
 
 ## Connection and response lifecycle
 
@@ -108,8 +128,8 @@ sequenceDiagram
 1. A shared Monitor creates a pooled sync or async client. A run groups calls and a step supplies a stable operation, service and optional attempt number.
 2. The transport records the start, forwards the request stream and chains any existing trace callback. For sampled calls, it records available connection, TLS, write and response-header events.
 3. The stream wrapper counts bytes and chunks as the application reads them. The monitor finalizes a call once on completion, failure or early close.
-4. Process-local metrics count every transport call. A bounded ring retains selected completed records. A snapshot reports skips, evictions and open streams.
-5. The report derives findings from those records and renders one offline waterfall. The JSON includes measured values and suggested checks. Retry links require explicit grouping.
+4. Process-local metrics count every transport call. The timeline retains recent records. Aggregate mode can keep bounded samples per endpoint or skip all traces. A snapshot reports skips, evictions and open streams.
+5. The report derives findings from those records and renders a timeline or a latency summary with optional trace samples. The JSON includes measured values and suggested checks. Retry links require explicit grouping.
 
 [TRACE.md](TRACE.md) defines timing boundaries, fields and interpretation. [README.md](README.md) contains the public API examples.
 
@@ -181,17 +201,18 @@ We ran two separate sync clients against the same loopback HTTP/1.1 server using
 
 ### 3. Make failures reproducible
 
-- [ ] Add explicit local fixtures for rate limits, delayed headers, truncated bodies and disconnects. Avoid automatic retries or replay of captured requests.
+- [x] Cover rate limits, delayed responses, truncated bodies and disconnects with local fixtures. The example caller controls retries.
 - [ ] Provide an example that gives an agent a filtered JSON finding with call IDs. Treat captured strings as untrusted data.
 - [ ] Explore a live viewer and a Go transport only after validating demand. Reuse the trace format and shared conformance fixtures.
 
 **Exit check.** Developers can reproduce a failure offline and verify the fix with a regression test. No real provider credentials are required.
 
-## Before a public release
+## Before the next release
 
-- [ ] Check package and repository name availability and confirm the final name, copyright and license.
-- [ ] Review exports for sensitive metadata, document proxy behavior and add CI for the supported Python versions.
-- [ ] Build and test the wheel and source archive in a clean environment. Verify the offline viewer is included.
-- [ ] Write release notes that distinguish verified support from experimental features. Choose a publishing destination separately.
+- [ ] Run the supported Python version matrix in CI and verify proxy and certificate behavior.
+- [ ] Review exported metadata, documentation and screenshots for sensitive labels or identifiers.
+- [ ] Choose a new version and update package metadata and `__version__` together. Keep the 1.0.0 release intact.
+- [ ] Build the release archives, install the wheel in a clean environment and check all three offline report templates. Confirm the image links in the PyPI description resolve at the published revision.
+- [ ] Write release notes covering aggregate mode, endpoint sampling, compatibility and measured limits.
 
-Use [GIT.md](GIT.md) for the development workflow. This plan proposes future work and makes no release or hosting commitments.
+See [GIT.md](GIT.md) for the development workflow. Publishing the source, tagging a release and uploading a distribution are separate steps.

@@ -3,9 +3,14 @@
 import json
 from importlib.resources import files
 from itertools import accumulate
+from pathlib import Path
+
+from .metrics import FAILURES
 
 
-def render(snapshot, template="viewer.html"):
+def render(snapshot, template=None):
+    if template is None:
+        template = "summary.html" if "latency" in snapshot["metrics"] else "viewer.html"
     data = json.dumps(snapshot, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     data = data.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
     return (
@@ -14,6 +19,17 @@ def render(snapshot, template="viewer.html"):
         .read_text(encoding="utf-8")
         .replace("__HOP_DATA__", data, 1)
     )
+
+
+def write_report(stem, snapshot, template=None):
+    """Write a standalone HTML view and the matching machine-readable snapshot."""
+    base = Path(stem)
+    raw, view = Path(str(base) + ".json"), Path(str(base) + ".html")
+    html = render(snapshot, template)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_text(json.dumps(snapshot, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    view.write_text(html, encoding="utf-8")
+    return raw, view
 
 
 def _esc(s):
@@ -99,7 +115,7 @@ def findings(calls):
             groups.setdefault(group, []).append(c)
     for c in calls:
         common = {"call_id": c["id"], "run_id": c["run_id"]}
-        if c["outcome"] not in ("ok", "redirect", "partial"):
+        if c["outcome"] in FAILURES:
             results.append(
                 dict(
                     common, kind=c["outcome"], status=c["status"], error=c["error"], **guidance(c)

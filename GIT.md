@@ -1,91 +1,72 @@
-# Working with the Hopweave Git repository
+# Contributing to Hopweave
 
-The default branch is `main`. This project starts as a local repository. No remote is required to develop, build or test it.
+## Set up a checkout
 
-## Open the project
+Use Python 3.9 or newer. From an existing checkout, start at the virtual environment step.
 
-Run these commands in Terminal on the original machine.
-
-```sh
-cd ~/hopweave
-git status --short --branch
-git log -1 --oneline
-git remote -v
-source .venv/bin/activate
-python -m pytest -q
-```
-
-The local checkout has a Python environment. To create one in a fresh checkout, run the following commands from its root using Python 3.9 or newer.
-
-```sh
+~~~sh
+git clone https://github.com/arpitx165/HopeWeave.git
+cd HopeWeave
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'
-```
+python -m pytest -q
+~~~
+
+The default branch is `main`. The editable install points at `src/`, so you can test changes without publishing a package.
 
 ## Find the right files
 
-| Path | Responsibility |
+| Area | Implementation |
 | --- | --- |
-| [README.md](README.md) | Installation, usage, privacy settings and limits |
-| [PLAN.md](PLAN.md) | Original problem, design decisions and next milestones |
-| [TRACE.md](TRACE.md) | JSON contract and timing semantics |
-| [src/hopweave/connections.py](src/hopweave/connections.py) | Connection identity, reuse and diagnostic hints |
-| [src/hopweave/monitor.py](src/hopweave/monitor.py) | Public client factories, sampling, run context and metrics |
-| [src/hopweave/transport.py](src/hopweave/transport.py) | HTTPX adapters, phase capture and response streams |
-| [src/hopweave/report.py](src/hopweave/report.py) | Findings, HTML rendering and Prometheus output |
-| [src/hopweave/viewer.html](src/hopweave/viewer.html) | Offline inspector template |
-| [src/hopweave/compare.py](src/hopweave/compare.py) | Snapshot comparisons and regression checks |
-| [src/hopweave/comparison.html](src/hopweave/comparison.html) | Offline side-by-side comparison |
-| [examples/compare_runs.py](examples/compare_runs.py) | A complete HTTP 200 compared with a truncated 200 |
-| [examples/demo.py](examples/demo.py) | Local HTTPS scenarios |
-| [tests/](tests/) | API, privacy, lifecycle and socket tests |
-| [benchmarks/local.py](benchmarks/local.py) | In-memory overhead benchmark |
-| [pyproject.toml](pyproject.toml) | Package version, dependencies and test configuration |
+| Client factories, context and snapshots | [monitor.py](src/hopweave/monitor.py) |
+| Request phases, stream completion and reuse | [transport.py](src/hopweave/transport.py) and [connections.py](src/hopweave/connections.py) |
+| Service counters, per-path histograms and trace retention | [metrics.py](src/hopweave/metrics.py), [latency.py](src/hopweave/latency.py) and [sampling.py](src/hopweave/sampling.py) |
+| Findings, Prometheus, file output and comparisons | [report.py](src/hopweave/report.py) and [compare.py](src/hopweave/compare.py) |
+| Offline views | [Timeline](src/hopweave/viewer.html), [aggregate](src/hopweave/summary.html) and [comparison](src/hopweave/comparison.html) |
+| Documentation | [README](README.md), [PyPI description](PYPI.md), [trace contract](TRACE.md) and [project plan](PLAN.md) |
 
-## Work on a change
+## Verify a change
 
-Start from a clean working tree. Pick one item from the plan and create a branch. For example, a change to detect stalled streams could start with these commands.
+Use the [local HTTPS check](examples/e2e.py) for the complete client and reporting workflow. Run it from the repository root.
 
-```sh
-git switch main
-git switch -c fix/stalled-stream
-```
+~~~sh
+python examples/e2e.py
+~~~
 
-Reproduce the issue in a test, change the relevant code, then check behavior and review the diff.
+Expect `PASS` and open `reports/e2e.html`. It contains the All, Slow and Failed tabs, connection table and trace samples. Select the **2** beside `/policy` to see the 429 and retry. Export JSON and compare its contents with `reports/e2e.json`. Both files are replaced on each run.
 
-```sh
-python -m pytest -q
-python examples/demo.py reports/support
-python examples/demo.py --timeout reports/stalled
-python examples/compare_runs.py
-python examples/connections.py
-git status --short
+| Check | Command |
+| --- | --- |
+| Local HTTPS regression using a temporary directory | `python -m pytest -q tests/test_e2e.py` |
+| Percentiles, retention and path rules | `python -m pytest -q tests/test_latency.py tests/test_path_sampling.py` |
+| Tests without loopback sockets | `python -m pytest -q --ignore=tests/test_loopback.py --ignore=tests/test_e2e.py` |
+| 100,000 in-memory calls with zero traces | `python benchmarks/aggregate.py` |
+| Same workload with up to 100 traces | `python benchmarks/aggregate.py --sampled` |
+| In-memory client overhead | `python benchmarks/local.py` |
+
+Run the full suite before committing. The in-memory benchmarks use synthetic responses. Use `python examples/connections.py` to inspect actual HTTPS connection reuse.
+
+## Review the change
+
+Keep [field definitions](TRACE.md), tests and affected views together. For changes to aggregate views, capture the three tabs and the selected `/policy` samples from one local HTTPS run. Update captions in both the README and PyPI description. Recheck the other screenshots using `python examples/demo.py reports/support`, `python examples/connections.py` and `python examples/compare_runs.py` when those views change.
+
+Keep generated reports, credentials, virtual environments and build artifacts out of Git. Only reviewed documentation screenshots belong in [docs/images](docs/images/). Inspect visible labels and request metadata before sharing.
+
+~~~sh
+git status --short --branch
 git diff --check
 git diff
-```
+~~~
 
-The full suite needs a loopback socket. In a restricted environment, run `python -m pytest -q tests/test_monitor.py tests/test_streams.py tests/test_comparison.py tests/test_connections.py` and run the loopback tests separately before release. For transport changes, compare `python benchmarks/local.py` on the same machine before and after the change.
-
-For an example change limited to stream handling and its tests, stage those paths explicitly.
-
-```sh
-git add src/hopweave/transport.py tests/test_streams.py
-git diff --cached --check
-git diff --cached
-git commit -m "Record read timeouts after successful response headers"
-```
-
-Use the actual paths and a message that describes your change. When a trace field changes, update TRACE.md, the viewer and tests together. Check generated HTML for readable errors and correct JSON downloads. Update PLAN.md when a milestone is verified.
-
-## Keep local data private
-
-The environment, caches, build artifacts and generated reports are ignored. Keep new reports under `reports/` or `artifacts/`. Review staged files for credentials, raw URLs, provider request IDs, private labels and payloads before sharing. Use synthetic fixtures in automated tests.
+Stage the files relevant to the change. Review `git diff --cached --check` and `git diff --cached --stat` before committing.
 
 ## Build locally
 
-```sh
-python -m pip wheel --no-deps --wheel-dir dist .
-```
+~~~sh
+python -m pip install build twine
+python -m build
+python -m twine check --strict dist/*
+~~~
 
-The wheel includes the offline viewer. A public repository, remote URL, version tag and package release are separate decisions. Check the [release checklist](PLAN.md#before-a-public-release) first.
+The wheel contains the Python package and all three offline HTML templates. The source archive also includes examples, tests, benchmarks, Markdown guides and screenshots. See the [release checklist](PLAN.md#before-the-next-release) before preparing a new version.

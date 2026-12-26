@@ -1,16 +1,13 @@
-"""Per-process, bounded metrics and an opt-in span ring."""
+"""Coordinate HTTPX clients, run context and consistent process-local snapshots."""
 
 from __future__ import annotations
 
-import json
+import copy
 import math
-import random
 import threading
-from bisect import bisect_left
-from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter_ns
@@ -19,20 +16,12 @@ from uuid import uuid4
 
 import httpx
 
-from .connections import ConnectionTracker, reuse_percent, summarize
+from .connections import ConnectionTracker, summarize
+from .latency import summarize_latency
+from .metrics import FAILURES, Metrics
+from .report import exposition, findings, write_report
+from .sampling import TraceSampler
 
-# Inclusive upper bounds, in milliseconds. One overflow bucket.
-BOUNDS = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000)
-CATEGORIES = (
-    "ok",
-    "redirect",
-    "client_error",
-    "server_error",
-    "timeout",
-    "error",
-    "cancelled",
-    "partial",
-)
 HEADERS = {
     "retry-after",
     "x-request-id",
@@ -55,93 +44,59 @@ def label(s: str) -> str:
 class Scope:
     run: str = "default"
     name: str = "Unscoped"
-    operation: str = "request"
+    operation: str | None = None
     service: str = ""
     attempt: int = 1
     sampled: bool | None = None
     retry_group: str = ""
 
 
-@dataclass
-class _Metric:
-    counts: dict = field(default_factory=lambda: dict.fromkeys(CATEGORIES, 0))
-    buckets: list = field(default_factory=lambda: [0] * (len(BOUNDS) + 1))
-    total_ms: float = 0
-    max_ms: float = 0
-    received: int = 0
-    slow: int = 0
-    statuses: dict = field(default_factory=dict)
-    connection_uses: dict = field(default_factory=lambda: dict(first_seen=0, reused=0, unknown=0))
-    pool_timeouts: int = 0
-
-    def record(self, elapsed, outcome, status, received, slow, connection_use, pool_timeout):
-        self.connection_uses[connection_use] += 1
-        self.pool_timeouts += int(pool_timeout)
-        self.counts[outcome] += 1
-        self.buckets[bisect_left(BOUNDS, elapsed)] += 1
-        self.total_ms += elapsed
-        self.max_ms = max(self.max_ms, elapsed)
-        self.received += received
-        self.slow += slow
-        if status is not None:
-            self.statuses[status] = self.statuses.get(status, 0) + 1
-
-    def snapshot(self, service):
-        return dict(
-            service=service,
-            count=sum(self.counts.values()),
-            outcomes=self.counts.copy(),
-            statuses={str(k): v for k, v in self.statuses.items()},
-            duration_ms=round(self.total_ms, 4),
-            max_ms=round(self.max_ms, 4),
-            received_bytes=self.received,
-            slow=self.slow,
-            connection_uses=self.connection_uses.copy(),
-            reuse_percent=reuse_percent(
-                self.connection_uses["first_seen"], self.connection_uses["reused"]
-            ),
-            pool_timeouts=self.pool_timeouts,
-            buckets=self.buckets.copy(),
-        )
-
-
 class Monitor:
     """Share one monitor across threads and asyncio tasks. No network or file I/O on capture.
 
     Use static, non-sensitive names in hosts, run and step. Only host aliases are stored.
-    Sampling is per run inside run(), otherwise per transport call. Unsampled errors/slow
-    calls can retain a summary, but cannot retroactively capture trace events.
+    Set capacity=0 for aggregate latency with no retained traces. With aggregate=True
+    and positive capacity, sample individual calls for the aggregate report. A run's
+    explicit sample override always takes precedence when capacity permits it.
     """
 
     def __init__(
         self,
         *,
         capacity: int = 512,
-        sample_rate: float = 1.0,
+        sample_rate: float | None = None,
+        path_sample_rates: Mapping[str, float] | None = None,
+        aggregate: bool = False,
         max_services: int = 32,
+        max_operations: int = 64,
         max_tracked_connections: int = 1024,
         slow_ms: float = 500,
-        keep_errors: bool = True,
-        keep_slow: bool = True,
+        keep_errors: bool | None = None,
+        keep_slow: bool | None = None,
         hosts: Mapping[str, str] | None = None,
         response_headers=(),
     ):
-        if (
-            type(capacity) is not int
-            or capacity < 0
-            or type(max_services) is not int
-            or max_services < 1
-        ):
-            raise ValueError("capacity must be >= 0 and max_services >= 1")
-        if not 0 <= sample_rate <= 1 or not math.isfinite(slow_ms) or slow_ms <= 0:
-            raise ValueError("sample_rate must be 0..1 and slow_ms finite and positive")
+        if type(max_services) is not int or max_services < 1:
+            raise ValueError("max_services must be a positive integer")
+        if type(max_operations) is not int or max_operations < 1:
+            raise ValueError("max_operations must be a positive integer")
+        if type(aggregate) is not bool:
+            raise ValueError("aggregate must be a boolean")
+        if not math.isfinite(slow_ms) or slow_ms <= 0:
+            raise ValueError("slow_ms must be finite and positive")
+
+        self._sampling = TraceSampler(
+            aggregate=aggregate,
+            capacity=capacity,
+            max_operations=max_operations,
+            sample_rate=sample_rate,
+            path_sample_rates=path_sample_rates,
+            keep_errors=keep_errors,
+            keep_slow=keep_slow,
+        )
+        self._stats = Metrics(max_services, max_operations, self._sampling.aggregate)
         self._connections = ConnectionTracker(max_tracked_connections)
-        self._capacity = capacity
-        self._sample_rate = sample_rate
         self._slow_ms = slow_ms
-        self._max_services = max_services
-        self._keep_errors = keep_errors
-        self._keep_slow = keep_slow
         self._headers = frozenset(h.lower() for h in response_headers)
         if self._headers - HEADERS:
             raise ValueError(
@@ -149,21 +104,9 @@ class Monitor:
             )
         self._hosts = {host.lower(): label(alias) for host, alias in (hosts or {}).items()}
         self._lock = threading.Lock()
-        self._spans = deque(maxlen=capacity)
         self._scope = ContextVar("hopweave", default=Scope())
-        self._series = {}
-        self._in_flight = self._peak = self._started = self._evicted = self._skipped = 0
         self._start = perf_counter_ns()
         self._when = datetime.now(timezone.utc).isoformat()
-
-    def _sample(self):
-        return bool(
-            self._capacity
-            and (
-                self._sample_rate == 1
-                or (self._sample_rate and random.random() < self._sample_rate)
-            )
-        )
 
     @contextmanager
     def run(self, name: str, *, sample: bool | None = None) -> Iterator[str]:
@@ -173,7 +116,7 @@ class Monitor:
             Scope(
                 run=run_id,
                 name=label(name),
-                sampled=self._sample() if sample is None else bool(sample),
+                sampled=self._sampling.run_choice(sample),
             )
         )
         try:
@@ -205,65 +148,43 @@ class Monitor:
         finally:
             self._scope.reset(token)
 
-    def _begin(self):
+    def _begin(self, call):
         with self._lock:
-            self._in_flight += 1
-            self._started += 1
-            self._peak = max(self._peak, self._in_flight)
-            return self._started
+            return self._stats.begin(), self._sampling.select(call)
 
-    def _end(
-        self, service, elapsed, outcome, status, received, span, connection_use, pool_timeout
-    ):
+    def _end(self, call, elapsed, outcome, slow, pool_timeout, span):
         with self._lock:
-            self._in_flight -= 1
-            if service not in self._series:
-                if len(self._series) >= self._max_services:
-                    service = "__other__"
-                if service not in self._series:
-                    self._series[service] = _Metric()
-            self._series[service].record(
-                elapsed,
-                outcome,
-                status,
-                received,
-                elapsed >= self._slow_ms,
-                connection_use,
-                pool_timeout,
-            )
-            if span is not None:
-                self._evicted += int(len(self._spans) == self._capacity)
-                self._spans.append(span)
-            else:
-                self._skipped += 1
+            group = self._stats.finish(call, elapsed, outcome, slow, pool_timeout)
+            self._sampling.finish(span, group)
+
+    def _counters(self):
+        # Called under the monitor lock. Gates and Prometheus need only these counters.
+        return {**self._stats.counters(), **self._sampling.counters()}
 
     def metrics(self) -> dict:
         """Return a coherent copy of counters since construction."""
-        with self._lock:
-            return self._metrics()
+        return self._capture(include_spans=False)[0]
 
-    def _metrics(self):
-        return dict(
-            started=self._started,
-            finished=self._started - self._in_flight,
-            in_flight=self._in_flight,
-            peak_in_flight=self._peak,
-            retained=len(self._spans),
-            evicted=self._evicted,
-            skipped=self._skipped,
-            bucket_bounds_ms=list(BOUNDS),
-            services=[m.snapshot(s) for s, m in self._series.items()],
-        )
+    def _capture(self, *, include_spans):
+        with self._lock:
+            metrics = self._counters()
+            latency = self._stats.latency
+            rows = latency.copy() if latency is not None else None
+            counts = self._sampling.counts()
+            spans = list(self._sampling.spans) if include_spans else []
+
+        # Bin sorting, trace copying and rendering must never stall active requests.
+        if rows is not None:
+            metrics["latency"] = summarize_latency(rows)
+            if counts is not None:
+                metrics["trace_sampling"] = self._sampling.describe(
+                    metrics["latency"]["operations"], counts
+                )
+        return metrics, spans
 
     def snapshot(self) -> dict:
         """Export complete metrics and the retained, completed calls in start order."""
-        import copy
-
-        from .report import findings
-
-        with self._lock:
-            metrics = self._metrics()
-            spans = list(self._spans)
+        metrics, spans = self._capture(include_spans=True)
         spans.sort(key=lambda s: s["id"])
         return dict(
             schema="hopweave/1",
@@ -277,21 +198,7 @@ class Monitor:
 
     def save(self, stem) -> tuple[Path, Path]:
         """Write a JSON document and an offline HTML report. Call outside the hot path."""
-        return self._write_snapshot(stem, self.snapshot())
-
-    @staticmethod
-    def _write_snapshot(stem, snap):
-        from .report import render
-
-        stem = Path(stem)
-        stem.parent.mkdir(parents=True, exist_ok=True)
-        raw, view = Path(str(stem) + ".json"), Path(str(stem) + ".html")
-        raw.write_text(
-            json.dumps(snap, indent=2, ensure_ascii=True, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-        view.write_text(render(snap), encoding="utf-8")
-        return raw, view
+        return write_report(stem, self.snapshot())
 
     @contextmanager
     def record(self, stem, *, baseline=None, max_slowdown_ms=None, check=False):
@@ -320,7 +227,7 @@ class Monitor:
         finally:
             try:
                 snapshot = self.snapshot()
-                self._write_snapshot(stem, snapshot)
+                write_report(stem, snapshot)
                 if baseline is not None:
                     diff = compare(baseline, snapshot, max_slowdown_ms=max_slowdown_ms)
                     diff.save(str(stem) + "-diff")
@@ -334,14 +241,9 @@ class Monitor:
 
     def assert_healthy(self, *, max_errors: int = 0, max_slow: int | None = None):
         """Test gate over all completed traffic, independent of trace sampling."""
-        totals = self.metrics()
-        bad = sum(
-            sum(
-                s["outcomes"][v]
-                for v in ("client_error", "server_error", "timeout", "error", "cancelled")
-            )
-            for s in totals["services"]
-        )
+        with self._lock:
+            totals = self._counters()
+        bad = sum(s["outcomes"][v] for s in totals["services"] for v in FAILURES)
         slow = sum(s["slow"] for s in totals["services"])
         if totals["in_flight"] or bad > max_errors or (max_slow is not None and slow > max_slow):
             raise AssertionError(
@@ -350,9 +252,9 @@ class Monitor:
 
     def prometheus(self) -> str:
         """Render Prometheus text format for a private metrics endpoint."""
-        from .report import exposition
-
-        return exposition(self.metrics())
+        with self._lock:
+            counters = self._counters()
+        return exposition(counters)
 
     def client(self, **options: Any) -> httpx.Client:
         """Construct a pooled sync client. Supply at most one transport or its options."""

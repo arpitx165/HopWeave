@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
 
-from .report import render
+from .report import write_report
 
 
 def _load(source):
@@ -189,12 +189,7 @@ class Comparison:
             raise AssertionError("Hopweave regressions in " + ", ".join(names))
 
     def save(self, stem):
-        base = Path(stem)
-        base.parent.mkdir(parents=True, exist_ok=True)
-        raw, html = Path(str(base) + ".json"), Path(str(base) + ".html")
-        raw.write_text(json.dumps(self.data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        html.write_text(render(self.data, "comparison.html"), encoding="utf-8")
-        return raw, html
+        return write_report(stem, self.data, "comparison.html")
 
 
 def compare(baseline, current, *, max_slowdown_ms=None):

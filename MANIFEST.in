@@ -1,4 +1,5 @@
-include TRACE.md PLAN.md GIT.md
+include README.md PYPI.md TRACE.md PLAN.md GIT.md
+recursive-include docs/images *.png
 recursive-include examples *.py
 recursive-include benchmarks *.py
 recursive-include tests *.py

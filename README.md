@@ -5,40 +5,77 @@
 [![Python requirement](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fpypi.org%2Fpypi%2Fhopweave%2Fjson&query=%24.info.requires_python&label=python&color=3776AB&logo=python&logoColor=white)](https://pypi.org/project/hopweave/)
 [![License](https://img.shields.io/pypi/l/hopweave?color=blue)](LICENSE)
 
-**Hopweave is a Python library that monitors outgoing HTTP and HTTPS requests made with HTTPX.**
-It shows where each API call spent time, whether it reused a connection, and whether the response finished downloading.
-Record a test or workflow to get an interactive HTML timeline and a JSON trace, with no monitoring server to set up.
-Compare runs to catch problems like a stream that stops early after the server returns `200 OK`.
+**Hopweave shows where Python HTTPX requests spend time and how they finish.**
+Use the timeline to investigate a slow API, a connection failure or a response that stopped after HTTP 200.
+For load tests, compare latency by endpoint and keep a few requests for debugging.
+A recording writes a standalone HTML report and a JSON snapshot you can use in tests or share with a coding assistant.
 
-[Try the demo](#try-it-in-a-minute) · [How monitoring works](#how-monitoring-works) · [Compare runs](#compare-a-passing-run-with-a-broken-one) · [Connection reuse](#investigate-connection-reuse)
+[End-to-end check](#verify-the-client-end-to-end) · [Load-test report](#load-testing-without-individual-traces) · [Trace samples](#keep-a-few-traces-for-debugging) · [Try the demo](#try-it-in-a-minute) · [How monitoring works](#how-monitoring-works) · [Compare runs](#compare-a-passing-run-with-a-broken-one) · [Connection reuse](#investigate-connection-reuse)
 
-![Hopweave timeline with eight API calls. Search policies returns 429 and succeeds on retry while Fetch order is still running.](docs/images/request-timeline.png)
-
-*In this local HTTPS demo, the policy search succeeded on its second attempt before the order lookup finished. The overlapping bars show why adding up the call durations would overstate the wait.*
+The aggregate report and endpoint sampling are available in this checkout. The published **1.0.0** package includes the timeline and run comparison. Install from this repository to try the new views.
 
 ## Try it in a minute
 
-Use Python 3.9 or newer. From this directory, run the following commands in a virtual environment.
+From the repository root, use a Python 3.9+ virtual environment and run the [local HTTPS example](examples/e2e.py).
 
 ~~~sh
 python -m pip install -e '.[demo]'
+python examples/e2e.py
+~~~
+
+Open **`reports/e2e.html`** in your browser. The example starts a temporary server, sends real requests over verified loopback HTTPS and shuts down the server automatically. It requires no API credentials. A successful run prints `PASS` after checking the HTML against `reports/e2e.json`. Rerunning replaces both files.
+
+![Hopweave’s aggregate report shows latency by endpoint for 1,009 HTTPS calls, service-level connection reuse and 13 retained traces.](docs/images/latency-all.png)
+
+*The local HTTPS test made 1,000 pooled requests and nine diagnostic calls. This run had one slow call and two expected failures. The timings will vary on your machine.*
+
+## Verify the client end to end
+
+Use the tabs in the same report to check which paths contributed to the totals. The connection table always covers all traffic.
+
+| Where to look | What to verify |
+| --- | --- |
+| [All](docs/images/latency-all.png) | Four worker threads make 1,000 pooled requests. Nine more requests check connection and response behavior. The two services have separate `/ping` rows. |
+| [Slow](docs/images/latency-slow.png) | The server delays `/order` past the 150 ms threshold. Other calls may cross the threshold on a busy machine. |
+| [Failed](docs/images/latency-failed.png) | The first `/policy` call returns 429. A separate `/truncated` response starts with HTTP 200 and ends before its declared length. |
+| Connections · All traffic | The workers open four connections and reuse them 996 times. The diagnostic client reconnects after a server close and again after a truncated body. |
+| [Trace samples](docs/images/latency-samples.png) | The test retains four initial pooled calls and nine diagnostic calls. Select **2** beside `/policy` to see the 429 and the successful retry. |
+
+<details>
+<summary>See the Slow and Failed views</summary>
+
+![The Slow tab shows one delayed order request above the 150 ms threshold.](docs/images/latency-slow.png)
+
+![The Failed tab groups the rate-limited policy lookup and interrupted HTTP 200 response by path.](docs/images/latency-failed.png)
+
+</details>
+
+**Connection coverage matters.** Reuse and pool timeouts cover all calls. TLS handshakes, setup times and HTTP close headers come from retained traces. This example deliberately retains the first request on each connection. The [in-memory benchmark](benchmarks/aggregate.py) has no sockets, so connection identities are unknown.
+
+For an automated check, run `python -m pytest -q tests/test_e2e.py` with the [test dependencies](#validate-and-benchmark) installed. It writes to a temporary directory and leaves your saved report intact.
+
+### Inspect a single request
+
+Run the timeline examples to see how a request overlaps with other calls and what happened after the headers arrived.
+
+~~~sh
 python examples/demo.py reports/support
 python examples/demo.py --timeout reports/stalled
 ~~~
 
-Open `reports/support.html` and `reports/stalled.html` in a browser. Both demos send real HTTPS requests to a temporary local server that simulates the API responses. Timings will vary. No API key is required.
+* In `reports/support.html`, select **See next attempt** on the 429 response. The policy search succeeds before the order lookup finishes.
+* In `reports/stalled.html`, the server sends HTTP 200 and two chunks, then stalls. The inspector shows the time from the last chunk to the read timeout.
 
-* **Support** opens on the 429 response. Select **See next attempt** to inspect the successful retry.
-* **Stalled** shows a failure after HTTP 200. The model endpoint sends two pieces of a reply and stalls. The inspector shows the time since the last chunk when the read failed.
+![Eight calls on a timeline. Search policies returns 429 and succeeds on retry while Fetch order is still running.](docs/images/request-timeline.png)
 
-Hopweave 1.0.0 targets HTTPX 0.28.1. To install the library without the local test server, run `python -m pip install .` from this directory.
+To install the library alone, run `python -m pip install .` from this directory. Hopweave targets HTTPX 0.28.1.
 
 ## How monitoring works
 
 1. **Send a request.** Use `monitor.client()` or `monitor.async_client()` in place of a plain HTTPX client. Hopweave wraps the transport that sends the request. Other clients in the same application are unaffected.
 2. **Measure the connection.** For sampled calls, Hopweave times the connection, TLS handshake, request transmission and wait for headers when those events are available. It recognizes reuse when HTTPX returns the same network stream again.
 3. **Follow the response.** As your application reads the body, Hopweave counts bytes and chunks. It records when the first and last chunks arrive and whether the read finished, failed or stopped early. A read timeout after HTTP 200 is still a timeout.
-4. **Inspect the results.** Every instrumented call updates in-memory metrics. When a `monitor.record()` block exits, Hopweave writes an HTML report and a JSON trace, even if the call raised an exception. You can also call `monitor.save()` explicitly.
+4. **Inspect the results.** Every instrumented call updates in-memory metrics. When a `monitor.record()` block exits, Hopweave writes an HTML report and a JSON snapshot, even if the call raised an exception. You can also call `monitor.save()` explicitly.
 
 By default, Hopweave omits URLs, header text and body content from the reports. See [privacy and measurement limits](#privacy-and-measurement-limits) for details.
 
@@ -86,6 +123,56 @@ Keep the client context outside a loop over jobs. A compatible SDK that accepts 
 
 **Proxy configuration matters.** An explicit HTTPX transport bypasses environment proxy discovery. Pass proxy= explicitly when a proxy is required. Use verify= with an SSL context for custom certificate authorities. The factory accepts limits, verify, cert, proxy, http1, http2, retries, uds, local_address and socket_options for the underlying HTTP transport. Install the HTTPX http2 extra to opt into HTTP/2. When supplying an inner transport, configure these options on it directly. For custom mounts, wrap each transport and construct the HTTPX client yourself. A mount outside a wrapper is unobserved.
 
+## Load testing without individual traces
+
+In this checkout, use `Monitor(capacity=0)` for an aggregate HTML report and JSON summary. Use a fresh monitor per test window.
+
+~~~python
+import httpx
+from hopweave import Monitor
+
+# Use an in-memory response for this example.
+transport = httpx.MockTransport(lambda request: httpx.Response(200))
+monitor = Monitor(capacity=0, slow_ms=350, max_operations=64)
+with monitor.record("reports/summary"), monitor.client(transport=transport) as client:
+    for number in range(1000):
+        with monitor.step("/orders/{id}", service="Orders"):
+            client.get(f"https://example.invalid/orders/{number}")
+
+print(monitor.metrics()["latency"]["all"])
+~~~
+
+Open `reports/summary.html`. To instrument your own service, remove the mock transport and replace the example URL. Use a fixed path template in `step()` so IDs and query strings stay out of the report. Calls without a matching template or explicit step share the label `request`. One row represents a service, HTTP method and operation. The first 64 distinct combinations get their own rows by default. Extra combinations share one overflow row.
+
+**All**, **Slow** and **Failed** each show count, arithmetic mean, P50, P95, P99, P99.9 and maximum (P100). Slow and failed populations can overlap. A bounded histogram estimates percentiles from completed calls, including unsampled traffic. The mean and maximum use measured durations. See [the field definitions](TRACE.md#aggregate-latency). No waterfall, individual call IDs or error records are retained in this mode.
+
+Run `python benchmarks/aggregate.py` to generate `reports/aggregate-100k.html` with 100,000 in-memory HTTPX calls across four example paths. The benchmark simulates HTTP 503 responses and never contacts a public service. Its throughput depends on the machine and measures a single process.
+
+P99.9 selects the maximum for groups with fewer than 1,000 calls. The benchmark measures 100,000 calls in total. It does not establish a requests-per-second limit for a network service.
+
+### Keep a few traces for debugging
+
+Run `python benchmarks/aggregate.py --sampled` from the repository root. Open `reports/aggregate-100k-sampled.html` and expand **Trace samples** below the path table. The benchmark keeps up to 100 samples while all 100,000 calls contribute to the summary.
+
+~~~python
+from hopweave import Monitor
+
+monitor = Monitor(
+    aggregate=True,
+    capacity=100,
+    sample_rate=0.001,
+    path_sample_rates={"/health": 0, "/orders/{id}": 0.05, "/checkout": 1},
+)
+~~~
+
+This configuration skips health-check traces, samples 5% of order lookups after the first and selects every checkout. The path matcher ignores query strings. It tries exact paths first, then templates where each parameter occupies one whole segment. For example, `/orders/42?expand=true` appears as `/orders/{id}`. An explicit `step()` label takes precedence. Unmatched calls use the label `request` and the default rate of 0.1%.
+
+A positive rate selects the first eligible call for each service, method and path label starting with `/`, up to `max_operations`. The 100 slots in this example are shared. When they fill up, Hopweave evicts the oldest trace from the largest group. A quiet endpoint can keep its only example while a busy one cycles through its samples. Counts and percentiles always include every completed call in the group.
+
+In the local HTTPS report, select **2** in the **Samples** column beside `GET /policy`. Expand a request to inspect its timings and JSON. **Show all matching paths** returns to the grouped list. The HTML contains all tabs, connection data and retained samples. It works even if you move it away from its companion JSON file.
+
+![Two retained GET /policy calls in the end-to-end report. A 429 is followed by a successful 200.](docs/images/latency-samples.png)
+
 ## Architecture
 
 Your application makes ordinary HTTPX calls. Hopweave observes them in the same Python process. You can generate a report on a laptop without running a database, dashboard server or metrics service.
@@ -94,16 +181,22 @@ Your application makes ordinary HTTPX calls. Hopweave observes them in the same 
 flowchart TD
     App["Python app or test"] --> Client["HTTPX client with Hopweave"]
     Client <-->|HTTP or HTTPS| API["Third-party API"]
-    Client -->|Timings and outcomes| Monitor["In-process monitor"]
-    Monitor -->|monitor.save| Report["Local snapshot"]
-    Report --> HTML["Interactive HTML waterfall"]
-    Report --> JSON["JSON for tests and agents"]
-    Monitor -.->|monitor.prometheus| Route["Optional app metrics route"]
+    Client --> Monitor["Monitor"]
+    Monitor -->|Every call| Counters["Service and connection counters"]
+    Monitor -->|Aggregate mode| Paths["All, slow and failed latency by path"]
+    Monitor -->|Selected calls| Traces["Bounded trace samples"]
+    Paths --> Report["Snapshot on record exit or save"]
+    Counters --> Report
+    Traces --> Report
+    Report --> HTML["Offline timeline or aggregate report"]
+    Report --> JSON["Same snapshot for tests and agents"]
+    Counters -.->|monitor.prometheus| Route["Optional app metrics route"]
+
     Prom["Existing Prometheus server"] -.->|Scrapes| Route
 
     classDef local fill:#eaf7f3,stroke:#14836c,color:#103f36
     classDef optional fill:#f3f4f6,stroke:#697589,color:#354258,stroke-dasharray:5 4
-    class Monitor,Report,HTML,JSON local
+    class Monitor,Counters,Paths,Traces,Report,HTML,JSON local
     class Route,Prom optional
 ```
 
@@ -120,7 +213,9 @@ The dotted path is optional. Your application can serve the text from `monitor.p
 | Group calls with `run()` and `step()` | A shared timeline for parallel work. Explicit retry labels link failed attempts to the next attempt and show the gap. |
 | Review [connection reuse](#investigate-connection-reuse) | Per-service reuse, observed TLS handshakes, transport IDs and explicit close requests. |
 | Call `metrics()` or `snapshot()` | Aggregate counts and latency buckets. A snapshot also includes retained calls and findings. |
-| Call `save()` | An offline inspector with filters, a waterfall, failure details and suggested checks, plus machine-readable JSON. |
+| Use `Monitor(capacity=0)` | Per-path statistics for all, slow and failed calls with zero retained traces. |
+| Use `Monitor(aggregate=True, capacity=100)` | The aggregate report and up to 100 trace samples. |
+| Call `save()` | The selected offline HTML view and machine-readable JSON. |
 | Call `assert_healthy()` | A test assertion over all calls, including traces skipped by sampling or evicted from memory. |
 
 [Compare a passing run with a broken one](#compare-a-passing-run-with-a-broken-one) using the built-in comparison command. A plugin that automatically instruments an entire pytest session remains [planned](PLAN.md#proposed-milestones). See [connection lifecycle](#connection-lifecycle) for what a disconnect looks like.
@@ -244,11 +339,11 @@ text = monitor.prometheus()
 
 The gate fails on unfinished calls, excessive slow calls or too many 4xx, 5xx, timeout, cancellation or transport errors. Closing a successful stream early is reported as partial and is allowed by this gate. If full consumption is mandatory, check the partial outcome too. Gates use every call recorded by the monitor, including skipped and evicted traces.
 
-Metrics are process-local and use a short lock to update counters. The fixed histogram covers duration through consumption. Up to max_services aliases get their own series, with an additional overflow series named __other__. Exporting Prometheus text or a snapshot is explicit. No background threads, network export, disk writes or payload copies are added by the recorder during a call.
+Metrics are process-local and use a short lock to update counters. The fixed histogram covers duration through consumption. Up to `max_services` aliases get their own series, with an additional overflow series named `__other__`. Exporting Prometheus text or a snapshot is explicit. No background threads, network export, disk writes or payload copies are added by the recorder during a call.
 
-* For tests, sample_rate=1.0 is the default. Inside a run there is one sampling decision. Child asyncio tasks inherit the context, while new threads need their own scope or explicitly copied context.
-* For a service, sample a small fraction of runs. Unsampled failures and slow calls can keep a timing summary without detailed network events. capacity=0 disables all retained call records, even forced sampling. Aggregate metrics remain available.
-* A ring holds the most recently completed records. Each traced call has at most 48 phases. In-flight calls consume additional memory until completion or closure. Bound concurrency and close streams. Use a shared monitor per process and create it after worker startup.
+* The timeline defaults to `sample_rate=1.0` with one sampling decision per run. Aggregate mode defaults to `sample_rate=0.001` with one decision per call, even inside a run. An explicit `run(sample=True)` or `run(sample=False)` overrides this decision. Child asyncio tasks inherit the context, while new threads need their own scope or explicitly copied context.
+* For a service, sample a small fraction of runs. Unsampled failures and slow calls can keep a timing summary without detailed network events. The timeline enables `keep_errors` and `keep_slow` by default. Aggregate mode disables both by default. `capacity=0` disables all retained call records, even forced sampling. Aggregate metrics remain available.
+* The timeline keeps the latest completed records. Aggregate reports share a bounded trace budget across endpoints. Each traced call has at most 48 phases. In-flight calls consume additional memory until completion or closure. Bound concurrency and close streams. Use a shared monitor per process and create it after worker startup.
 
 ## Privacy and measurement limits
 
@@ -266,14 +361,6 @@ python -m pytest -q
 python benchmarks/local.py
 ~~~
 
-The tests include real loopback HTTP/1.1 and HTTPS, TLS trust failure, connection reuse, partial reads, async cancellation, a saturated pool, a stalled response, concurrency, privacy checks and Prometheus parsing. To run without opening sockets, omit tests/test_loopback.py.
+The tests include real loopback HTTP/1.1 and HTTPS, TLS trust failure, connection reuse, partial reads, async cancellation, a saturated pool, a stalled response, concurrency, privacy checks and Prometheus parsing. To run without opening sockets, use `python -m pytest -q --ignore=tests/test_loopback.py --ignore=tests/test_e2e.py`.
 
-One local run of the original 0.1.0a1 build on arm64, Python 3.12.11 and HTTPX 0.28.1 produced these median per-call times across seven batches of 3,000 requests to an in-memory 256-byte response, after warmup.
-
-| Configuration | Time per call | Added time |
-| --- | ---: | ---: |
-| HTTPX | 32.03 µs | — |
-| Metrics only | 37.66 µs | 5.63 µs |
-| Full capture | 47.45 µs | 15.42 µs |
-
-This isolates some client-side costs. MockTransport skips DNS, sockets, TLS and httpcore phase events. It cannot predict production throughput, memory pressure or tail latency. Benchmark against your own workload. A local two-stream HTTP/2 multiplexing test is included. Real proxies and sustained multi-process traffic still need evaluation.
+Use `python benchmarks/local.py` to compare plain HTTPX with instrumented clients. For 100,000 in-memory calls, run `python benchmarks/aggregate.py` with and without `--sampled`. These benchmarks omit DNS, sockets, TLS and httpcore phase events. Use the [end-to-end check](#verify-the-client-end-to-end) for real connection observations. See the [validation plan](PLAN.md#proposed-milestones) for work on sustained load and proxies.

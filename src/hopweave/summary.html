@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hopweave · Request latency</title>
+<style>
+:root{--ink:#171e32;--sub:#56627a;--line:#e0e5ee;--purple:#4e3dcc;--teal:#087961;--amber:#a45300;--red:#b33535}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f5f7fb;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1350px,94%);margin:auto}
+header{background:white;border-bottom:1px solid var(--line)}
+.flex{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.between{justify-content:space-between}
+header .wrap{min-height:66px;padding:10px 0}
+.brand{font-size:20px;letter-spacing:-.8px;font-weight:700;gap:8px}
+button,input{font:inherit;border:0;color:inherit;background:none}
+button{cursor:pointer;font-weight:560}
+button:focus-visible,input:focus-visible{outline:3px solid #9289ed;outline-offset:2px}
+#export{background:var(--purple);border-radius:8px;color:white;font-size:13px;padding:10px 16px}
+.small,.caption,footer{color:var(--sub);font-size:13px}
+.heading{margin:29px 0 20px;align-items:flex-end}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:clamp(24px,3vw,32px);letter-spacing:-1.2px}
+h2{font-size:17px;letter-spacing:-.4px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1.3px;color:var(--sub);font-weight:650}
+#tabs{background:#e7ebf4;padding:4px;border-radius:10px;display:flex;gap:3px}
+#tabs button{border-radius:7px;font-size:13px;padding:8px 14px;color:var(--sub)}
+#tabs button[aria-pressed=true]{background:white;color:var(--ink);box-shadow:0 1px 4px #1023421a}
+#tabs span{margin-left:6px;font-weight:650}
+#tabs [data-key=all] span{color:var(--purple)}
+#tabs [data-key=slow] span{color:var(--amber)}
+#tabs [data-key=failed] span{color:var(--red)}
+.panel{margin-bottom:18px;background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #10234205;overflow:hidden}
+#metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:20px 0}
+#metrics div{padding:0 22px}
+#metrics div+div{border-left:1px solid var(--line)}
+dt{font-size:13px;color:var(--sub);font-weight:510}
+dd{font-size:clamp(21px,2vw,28px);letter-spacing:-.9px;font-weight:640;line-height:1.4}
+dd small{font-size:14px;font-weight:500;margin-left:4px;letter-spacing:0;color:var(--sub)}
+#metrics div:nth-child(3) dd{color:var(--purple)}
+.tools{padding:17px 21px}
+input{border:1px solid var(--line);font-size:13px;border-radius:8px;padding:8px 11px;max-width:100%}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:right;padding:14px 13px;white-space:nowrap;border-top:1px solid #e9edf4}
+th{background:#f9fafd;padding-top:8px;padding-bottom:8px;font-size:12px;color:var(--sub)}
+th button{font-size:inherit;padding:3px 0}
+th[aria-sort] button{color:var(--purple)}
+td:first-child,th:first-child{text-align:left;padding-left:21px}
+td:last-child,th:last-child{padding-right:21px}
+td:first-child{white-space:normal;min-width:240px;overflow-wrap:anywhere}
+tbody tr:hover{background:#fafaff}
+td code{font:600 11px/1.8 ui-monospace,monospace;color:var(--teal);background:#e0f6ef;padding:3px 6px;border-radius:5px;margin-right:8px}
+td strong{font-weight:570}
+td small{color:var(--sub);display:block;margin-top:3px;font-size:12px}
+td.tail{color:var(--purple);font-weight:600;min-width:86px}
+.bar{height:4px;background:#eeeaff;border-radius:2px;margin-top:6px}
+.bar i{display:block;background:#7865e8;height:100%;border-radius:2px}
+.caption{font-size:12px;padding:13px 21px;border-top:1px solid var(--line)}
+#empty{text-align:center;padding:40px 10px;color:var(--sub)}
+#connections{padding:18px 21px;display:flex;gap:16px 34px;flex-wrap:wrap;align-items:center}
+#connections strong{font-size:17px;font-weight:610;display:block}
+footer{font-size:12px;margin:17px 0 30px}
+#samples>summary{padding:16px 21px;font-weight:600;cursor:pointer}
+#samples>summary::marker{color:var(--purple)}
+#sampleInfo{padding:0 21px 14px}
+.traceCount{padding:4px 10px;background:#efedff;color:#4631c4;border-radius:6px;min-width:42px}
+.traceCount:hover,.traceCount[aria-pressed=true]{background:var(--purple);color:white}
+#pathSelection{padding:0 21px 14px;font-size:13px;overflow-wrap:anywhere}
+#pathSelection button{color:var(--purple);margin-left:8px}
+#sampleRows h3{margin:0;padding:10px 21px;background:#f7f8fd;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+#sampleRows h3 span{margin-left:8px;font-weight:450;color:var(--sub)}
+#sampleRows{max-height:420px;overflow:auto}
+#sampleRows details{border-top:1px solid var(--line)}
+#sampleRows summary{padding:13px 21px;cursor:pointer;font-size:13px;overflow-wrap:anywhere}
+#sampleRows summary strong{float:right;margin-left:12px}
+#sampleRows pre{color:var(--sub);font:12px/1.6 var(--mono,monospace);padding:0 21px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#sampleRows .caption{line-height:1.8;background:#f9fafd}
+@media(max-width:900px){#metrics{grid-template-columns:repeat(3,1fr);gap:15px 0}#metrics div:nth-child(4){border:0}#metrics div{padding:0 14px}}
+@media(max-width:560px){#metrics{grid-template-columns:repeat(2,1fr)}#metrics div:nth-child(odd){border:0}#metrics div:nth-child(4){border-left:1px solid var(--line)}#tabs{width:100%}#tabs button{padding:8px 5px;flex:1}header .small{display:none}#connections{gap:14px 22px}.heading{margin-top:16px}}
+</style>
+</head>
+<body>
+<header><div class="wrap flex between">
+<div class="brand flex"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke-width="4.6" stroke-linecap="round"><path d="M4 21V10a5 5 0 0 1 10 0v12a5 5 0 0 0 10 0v-5" stroke="#10a790"/><path d="M8 24v-6a5 5 0 0 1 10 0v4a5 5 0 0 0 10 0V8" stroke="#5944d7"/></svg>Hopweave</div>
+<div class="flex"><span class="small">Offline report</span><button id="export">Export JSON</button></div>
+</div></header>
+<main class="wrap">
+<div class="heading flex between">
+<div><div class="eyebrow">Aggregate report</div><h1>Request latency</h1><p id="date" class="small"></p></div>
+<div id="tabs" role="group" aria-label="Request group"></div>
+</div>
+<dl id="metrics" aria-live="polite" class="panel"></dl>
+<section class="panel">
+<div class="tools flex between"><div><h2>Latency by path</h2><p class="small" id="context"></p></div>
+<input type="search" id="search" placeholder="Path or service" aria-label="Filter paths or services"></div>
+<div class="scroll"><table aria-label="Latency by path"><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden></p>
+<p class="caption" id="note"></p>
+</section>
+<section class="panel" aria-label="Connections across all traffic">
+<div id="connections"></div>
+<div class="scroll"><table aria-label="Connections by service" id="serviceConnections">
+<thead><tr><th>Service</th><th>Calls</th><th>First seen</th><th>Reused</th><th>Reuse</th><th>Pool timeouts</th>
+<th>Traces</th><th>TLS handshakes</th><th>Setup time</th><th>Server close</th></tr></thead>
+<tbody id="serviceRows"></tbody></table></div>
+<p class="caption" id="coverage"></p>
+</section>
+<details id="samples" class="panel" hidden>
+<summary id="sampleTitle"></summary>
+<p class="small" id="sampleInfo"></p>
+<div id="pathSelection" hidden></div>
+<div id="sampleRows"></div>
+</details>
+<footer>Percentiles use a histogram. Mean and maximum use measured durations. A failed request can also count as slow. <span id="retention"></span></footer>
+</main>
+<script type="application/json" id="trace">__HOP_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($("trace").textContent), m=data.metrics, stats=m.latency;
+const names={all:"All",slow:"Slow",failed:"Failed"};
+const titles={operation:"Path or operation",count:"Calls",mean_ms:"Mean (avg)",p50_ms:"P50",p95_ms:"P95",p99_ms:"P99",p999_ms:"P99.9",max_ms:"Max (P100)"};
+const fmt=x=>x.toLocaleString("en-US");
+const units=x=>x==null?["—",""]:x>0&&x<.001?[Math.round(x*1e6),"ns"]:x>0&&x<1?[Number((x*1000).toFixed(1)),"µs"]:[Number(x.toFixed(2)),"ms"];
+const time=x=>units(x).join(" ").trim();
+function add(el,tag,text,cls){
+  const child=document.createElement(tag);
+  if(text!==undefined) child.textContent=text;
+  if(cls) child.className=cls;
+  el.append(child);return child;
+}
+let mode="all",sort="p99_ms",direction=-1,selectedPath=null;
+// A path belongs to one service and HTTP method. Keep identical path text separate.
+const pathKey=r=>JSON.stringify(r.sample_group || [r.service,r.method,r.operation]);
+const pathLabel=r=>r.method+" "+r.operation+" · "+r.service;
+const retained=new Map(stats.operations.map(r=>[pathKey(r),[]]));
+for(const c of data.calls)retained.get(pathKey(c))?.push(c);
+const inView=c=>mode==="all"||(mode==="slow"?c.slow:!["ok","redirect","partial"].includes(c.outcome));
+function selectPath(key){
+  selectedPath=key;
+  table();
+  $("samples").open=true;
+  $("samples").scrollIntoView({block:"nearest"});
+}
+$("date").textContent="Since "+new Date(data.started_at).toLocaleString()+" · All runs";
+for(const [key,label] of Object.entries(names)){
+  const button=add($("tabs"),"button",label);
+  button.dataset.key=key;
+  add(button,"span",fmt(stats[key].count));
+  button.onclick=()=>{mode=key;selectedPath=null;$("search").value="";render();};
+}
+function render(){
+  for(const b of $("tabs").children) b.setAttribute("aria-pressed",b.dataset.key===mode);
+  const selected=stats[mode];
+  $("metrics").replaceChildren();
+  for(const key of ["count","mean_ms","p99_ms","p999_ms","max_ms"]){
+    const item=add($("metrics"),"div");
+    add(item,"dt",key==="count"?names[mode]+" calls":titles[key]);
+    const [number,unit]=key==="count"?[fmt(selected.count),""]:units(selected[key]);
+    const dd=add(item,"dd",number);if(unit)add(dd,"small",unit);
+  }
+  $("context").textContent=mode==="slow"?"Duration ≥ "+time(data.slow_ms):
+    mode==="failed"?"HTTP 4xx or 5xx, timeouts, cancellations and transport errors":
+    "All completed calls · Slow threshold "+time(data.slow_ms);
+  table();
+}
+function table(){
+  $("columns").replaceChildren();$("rows").replaceChildren();
+  for(const [key,title] of Object.entries(titles)){
+    const th=add($("columns"),"th");
+    if(key===sort)th.setAttribute("aria-sort",direction===1?"ascending":"descending");
+    const button=add(th,"button",title+(sort===key?(direction===1?" ↑":" ↓"):""));
+    button.onclick=()=>{direction=key===sort?-direction:key==="operation"?1:-1;sort=key;table();};
+  }
+  if(m.trace_sampling)add($("columns"),"th","Samples");
+  const term=$("search").value.trim().toLowerCase();
+  const rows=stats.operations.filter(r=>r[mode].count&&[r.service,r.method,r.operation].join(" ").toLowerCase().includes(term));
+  rows.sort((a,b)=>direction*(sort==="operation"?a.operation.localeCompare(b.operation):a[mode][sort]-b[mode][sort]));
+  const high=rows.reduce((v,r)=>Math.max(v,r[mode].p99_ms),0);
+  const groups=rows.map(r=>({row:r,calls:retained.get(pathKey(r)).filter(inView)}));
+  samples(groups);
+  for(const {row:r,calls} of groups){
+    const tr=add($("rows"),"tr"),name=add(tr,"td");
+    add(name,"code",r.method);add(name,"strong",r.operation);add(name,"small",r.service);
+    for(const key of Object.keys(titles).slice(1)){
+      const n=r[mode][key];
+      const cell=add(tr,"td",key==="count"?fmt(n):time(n));
+      if(key==="p99_ms"){
+        cell.className="tail";
+        add(add(cell,"div",undefined,"bar"),"i").style.width=(high?100*n/high:0)+"%";
+      }
+    }
+    if(m.trace_sampling){
+      const cell=add(tr,"td");
+      if(!calls.length)cell.textContent="0";
+      else{
+        const button=add(cell,"button",fmt(calls.length),"traceCount");
+        button.setAttribute("aria-label","Show "+calls.length+" samples for "+pathLabel(r));
+        button.setAttribute("aria-pressed",selectedPath===pathKey(r));
+        button.onclick=()=>selectPath(pathKey(r));
+      }
+    }
+  }
+  $("empty").hidden=!!rows.length;
+  $("empty").textContent=term?"No matching paths.":"No "+(mode==="all"?"completed":names[mode].toLowerCase())+" calls.";
+  $("note").textContent=rows.length+" path groups · For fewer than 100 calls P99 selects the maximum. For fewer than 1,000 calls P99.9 selects the maximum.";
+}
+function samples(groups){
+  const cfg=m.trace_sampling;
+  $("samples").hidden=!cfg;
+  $("retention").textContent=cfg?"Statistics cover every completed request.":"No individual request traces are stored.";
+  if(!cfg)return;
+  const visible=groups.filter(g=>g.calls.length&&(selectedPath===null||selectedPath===pathKey(g.row)));
+  const count=visible.reduce((total,g)=>total+g.calls.length,0);
+  $("sampleTitle").textContent="Trace samples · "+fmt(count)+" matching of "+fmt(m.retained)+" retained";
+  $("sampleInfo").textContent="Grouped by endpoint · Shared limit "+fmt(cfg.capacity)+" · Evicted "+fmt(m.evicted)+". "+
+    (count?"Expand a request to inspect its timings.":"No retained examples match this view.");
+  const selected=$("pathSelection");selected.replaceChildren();selected.hidden=selectedPath===null;
+  if(selectedPath!==null)add(selected,"button","Show all matching paths").onclick=()=>selectPath(null);
+  const list=$("sampleRows");list.replaceChildren();list.scrollTop=0;
+  for(const {row,calls} of visible){
+    const title=add(list,"h3",pathLabel(row));
+    add(title,"span",fmt(calls.length)+" retained / "+fmt(row[mode].count)+" calls");
+    for(const c of calls)addSample(list,c);
+  }
+}
+function addSample(list,c){
+    const item=add(list,"details");
+    const label=add(item,"summary");
+    add(label,"strong",time(c.duration_ms));
+    label.append("#"+c.id+" · "+c.method+" "+c.operation+" · "+c.service+" · "+[c.status,c.error].filter(Boolean).join(" ")+" · "+c.outcome);
+    item.ontoggle=()=>{
+      if(!item.open || item.childElementCount>1)return;
+      const phases=c.phases.map(p=>p.phase+" "+time(p.duration_ms)+(p.failed?" (failed)":""));
+      add(item,"div",["Connection "+(c.connection_id||"unknown"),c.connection_use,
+        c.detailed?phases.join(" · "):"Summary only"].filter(Boolean).join(" · "),"caption");
+      add(item,"pre",JSON.stringify(c,null,2));
+    };
+}
+$("search").oninput=()=>{selectedPath=null;table();};
+const total=key=>m.services.reduce((a,s)=>a+s.connection_uses[key],0);
+const reused=total("reused"),known=reused+total("first_seen");
+add($("connections"),"h2","Connections · All traffic");
+for(const [label,value] of [["Peak in flight",fmt(m.peak_in_flight)],["Still open",fmt(m.in_flight)],
+  ["Connection reuse",known?(100*reused/known).toFixed(1)+"%":"—"],["First seen",fmt(total("first_seen"))],
+  ["Reused",fmt(reused)],["Unknown",fmt(total("unknown"))],["Retained traces",fmt(m.retained)]]){
+  const item=add($("connections"),"div");
+  add(item,"div",label,"small");add(item,"strong",value);
+}
+// Use all-call counters for reuse. Timing and close evidence covers only retained traces.
+const byService=new Map(m.services.map(s=>[s.service,[]]));
+for(const r of data.connections){
+  const rows=byService.get(r.service) || byService.get("__other__");
+  if(rows)rows.push(r);
+}
+for(const s of m.services){
+  const rows=byService.get(s.service),sum=k=>rows.reduce((n,r)=>n+r[k],0);
+  const tr=add($("serviceRows"),"tr"),u=s.connection_uses;
+  const handshakes=sum("observed_tls_handshakes"),setup=sum("observed_setup_ms");
+  const detailed=sum("setup_coverage");
+  const name=add(tr,"td");add(name,"strong",s.service);
+  if(u.unknown)add(name,"small",fmt(u.unknown)+" unknown");
+  for(const text of [fmt(s.count),fmt(u.first_seen),fmt(u.reused),
+      s.reuse_percent==null?"—":s.reuse_percent+"%",fmt(s.pool_timeouts),
+      fmt(sum("calls")),detailed&&s.reuse_percent!=null?fmt(handshakes):handshakes||"—",
+      setup||handshakes?time(setup):"—",detailed?fmt(sum("response_close_requests")):"—"]){
+    add(tr,"td",text);
+  }
+}
+$("serviceConnections").hidden=!m.services.length;
+$("coverage").textContent=(!known&&m.finished?"No network stream identity was available. In-memory transports can produce timings without sockets. ":"")+
+  "Reuse and pool timeouts cover all calls. TLS handshakes, setup time and server close requests come from retained traces only. Setup combines observed connect and TLS time.";
+$("export").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  const link=document.createElement("a");link.href=url;link.download="hopweave-summary.json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+render();
+</script>
+</body></html>

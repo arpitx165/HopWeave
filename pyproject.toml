@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hopweave"
 version = "1.0.0"
-description = "Local HTTPX traces, bounded metrics and standalone waterfalls for AI applications"
+description = "Offline HTTPX reports for request timelines, endpoint latency and connection reuse"
 readme = "PYPI.md"
 requires-python = ">=3.9"
 dependencies = ["httpx>=0.28.1,<0.29", "httpcore>=1.0.9,<1.1"]
@@ -20,7 +20,7 @@ Issues = "https://github.com/arpitx165/HopeWeave/issues"
 demo = ["cryptography>=41"]
 test = ["pytest>=8,<10", "cryptography>=41", "prometheus-client>=0.20", "httpx[http2]>=0.28.1,<0.29"]
 [tool.setuptools.package-data]
-hopweave = ["viewer.html", "comparison.html"]
+hopweave = ["viewer.html", "comparison.html", "summary.html"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

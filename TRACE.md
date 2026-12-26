@@ -1,6 +1,8 @@
 # Trace format v1
 
-A saved JSON document and the data embedded in its companion HTML report represent the same snapshot. All durations use milliseconds. The HTML report runs locally, contains no external dependencies and can export either the entire snapshot or a selected call and related findings.
+Each `monitor.save(stem)` or completed `monitor.record(stem)` block writes `<stem>.html` and `<stem>.json`. Reusing the stem replaces both files. The HTML embeds the entire snapshot and works offline. All report tabs read the same data. **Export JSON** downloads the full snapshot even after filtering. The timeline also offers a selected call and related findings. Passing a baseline to `record()` creates an additional `-diff` pair for the comparison.
+
+All durations in snapshots use milliseconds.
 
 | Key | Meaning |
 | --- | --- |
@@ -8,11 +10,29 @@ A saved JSON document and the data embedded in its companion HTML report represe
 | started_at | Monitor creation time, UTC ISO 8601 |
 | slow_ms | Inclusive threshold for a slow transport call |
 | metrics | All calls since monitor creation. Includes retained, skipped, evicted, unfinished and peak in-flight counts |
-| calls | Completed calls still in the ring, sorted by allocation ID |
+| calls | Retained completed calls across all groups, sorted by allocation ID |
 | connections | Per-run and per-service connection observations for retained calls |
 | findings | Observations and static follow-up checks derived from retained calls only |
 
 For any snapshot, started equals finished plus in_flight. Finished equals retained plus evicted plus skipped. Per-service buckets count disjoint duration ranges with inclusive upper bounds in bucket_bounds_ms. The last bucket counts everything above the last bound. The Prometheus renderer converts these to cumulative seconds buckets.
+
+## Aggregate latency
+
+With `capacity=0` or `aggregate=True`, `metrics.latency` holds distributions for `all`, `slow` and `failed` completed transport calls since monitor construction. `metrics.latency.operations` has the same three distributions per service, method and static operation label. Use `step("/orders/{id}", service="Orders")` to choose a route template. Without a step label, `path_sample_rates` can map the URL path to a declared template. Hopweave never exports a raw URL from that match. Labels supplied by the application appear in both exports even with zero trace capacity. After `max_operations` combinations (default 64), new combinations share a single `__other__` row. With zero capacity, individual `calls`, `findings` and `connections` arrays stay empty. `metrics.skipped` counts intentionally omitted traces.
+
+Each group reports `count`, `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `p999_ms` (P99.9) and `max_ms` (P100). Empty groups have zero count and null durations. Mean is the sum of measured durations divided by the count. Maximum is the largest measured duration. For other percentiles the target rank is the ceiling of the fraction times the count. A sparse histogram with 256 logarithmic bins per doubling and a separate zero counter estimates the value at that rank within about 0.14% for positive durations. If the rank selects the final observation, the measured maximum is returned. This happens for P99.9 with fewer than 1,000 calls. Overall percentiles come from merged counts. Averaging percentiles across paths or processes would give incorrect results.
+
+Slow means duration at or above `slow_ms`. Failed includes HTTP 4xx and 5xx, timeouts, transport errors and cancellations, matching the health gate. Early closure of a successful stream is counted as partial. A slow failure belongs to both subsets and contributes once to the overall count. Aggregate reports cover all runs on the monitor. Trace comparisons require retained calls. Prometheus continues to use its existing per-service duration buckets.
+
+When `aggregate=True` and capacity is positive, `metrics.trace_sampling` gives the capacity, sampling rate and optional error and slow retention settings. The default probability is 0.001 per transport call, including inside a run. An explicit run sampling override takes precedence. Unsampled slow or failed calls contribute to every applicable aggregate. They receive summary records only if `keep_slow` or `keep_errors` is explicitly enabled. Each path group has its own queue within a shared limit. The HTML and JSON include those samples. Counts and percentiles always use all completed calls in the relevant group.
+
+### Endpoint sampling
+
+`metrics.trace_sampling.by_endpoint` lists the service, method, operation, configured rate and retained count for each latency row. The rate describes the selection policy. Evictions and run overrides can change the fraction retained. The shared overflow row has a null rate. If service or operation limits put a trace in an overflow row, its `sample_group` is a JSON array of `[service, method, operation]` identifying that row. The trace keeps its original labels. The shared operation overflow key is `["__other__", "*", "__other__"]`.
+
+An explicit `step()` label takes priority, even `step("request")`. Without a step, the monitor matches configured literal paths before templates, then prefers templates with fewer parameters. A parameter such as `{id}` matches one nonempty segment. Query strings are excluded. Unmatched URLs keep the label `request`. Only register non-sensitive templates.
+
+A positive rate captures the first eligible request per service, method and path label starting with `/`, up to `max_operations`. Later calls use the configured probability. A zero rate skips automatic sampling. Explicit run overrides and optional slow or error summaries still apply. At capacity the oldest trace from the largest group is evicted. Ties favor replacing a trace from the incoming group. If there are more groups than slots, some groups will have no retained trace.
 
 ## Interpret a call
 
@@ -39,6 +59,8 @@ Connection support adds optional fields to the v1 snapshot. A connection ID refe
 | `close_requested_by` | `request`, `response`, `both` or null. Only the HTTP/1 Connection header on detailed responses is checked. This reports intent, without asserting who closed a socket. |
 
 The top-level `connections` array groups retained calls by run and service. It includes reuse, unknown calls, distinct streams, transport count, observed setup time, successful TLS phases, close signals, pool timeouts and a possible follow-up check. Setup time sums successful connect and TLS intervals across calls. Concurrent intervals can overlap. Setup coverage counts detailed records whose phase list was not truncated. A custom transport may omit phase events entirely.
+
+The aggregate report keeps **Connections · All traffic** fixed when you change the latency tab or filter. It groups retained connection observations by service to show sampled TLS handshakes, setup time and server close requests. Missing trace evidence appears as a dash. With `capacity=0`, the service counters still show observed connection reuse.
 
 All-time `metrics.services` records include `connection_uses`, `reuse_percent` and `pool_timeouts` for completed calls, even without retained traces. Reuse is null when no identity is available. The Prometheus counters `hopweave_connection_uses_total` and `hopweave_pool_timeouts_total` keep service aliases and fixed states as labels. Individual transport and stream IDs never become metric labels.
 

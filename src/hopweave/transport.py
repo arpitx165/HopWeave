@@ -52,11 +52,8 @@ class _Call:
         )
         self.method = request.method if request.method in METHODS else "OTHER"
         self.scheme = request.url.scheme if request.url.scheme in ("http", "https") else "other"
-        self.sampled = (
-            monitor._sample()
-            if self.scope.sampled is None
-            else bool(monitor._capacity and self.scope.sampled)
-        )
+        self.operation = monitor._sampling.operation(self.scope.operation, request.url)
+        self.id, self.sampled = monitor._begin(self)
         self.status = self.version = self.headers_at = self.first_chunk = self.last_chunk = None
         self.request_size = self.response_size = None
         self.headers = None
@@ -68,7 +65,6 @@ class _Call:
             length = request.headers.get("content-length", "")
             if len(length) <= 18 and length.isascii() and length.isdecimal():
                 self.request_size = int(length)
-        self.id = monitor._begin()
         self.start = perf_counter_ns()
 
     def ms(self):
@@ -166,75 +162,62 @@ class _Call:
         outcome = _outcome(error, self.status, partial)
         m = self.mon
         slow = end >= m._slow_ms
-        keep = m._capacity and (
-            self.sampled
-            or (slow and m._keep_slow)
-            or (m._keep_errors and outcome not in ("ok", "redirect", "partial"))
-        )
         span = None
-        if keep:
-            if self.sampled:
-                for phase, start in self.pending.items():
-                    self.interval(_PHASE[phase], start, end, error is not None)
-                if self.headers_at is not None:
-                    self.interval("body", self.headers_at, end, error is not None)
-            scope = self.scope
-            # Record standard exception classes only, never exception messages.
-            error_type = None
-            if error is not None:
-                error_type = (
-                    type(error).__name__
-                    if type(error).__module__ == "httpx"
-                    else ("Cancelled" if outcome == "cancelled" else "TransportError")
-                )
-            span = dict(
-                id=self.id,
-                run_id=scope.run,
-                run=scope.name,
-                operation=scope.operation,
-                service=self.service,
-                attempt=scope.attempt,
-                retry_group=scope.retry_group or None,
-                method=self.method,
-                scheme=self.scheme,
-                status=self.status,
-                http_version=self.version,
-                transport_id=self.transport_id,
-                connection_id=self.connection_id,
-                connection_use=self.connection_use,
-                connection_ordinal=self.connection_ordinal,
-                connection_age_ms=self.connection_age_ms,
-                http2_stream_id=self.http2_stream_id,
-                close_requested_by=self.close_requested_by,
-                outcome=outcome,
-                error=error_type,
-                slow=slow,
-                partial=partial,
-                detailed=self.sampled,
-                offset_ms=round((self.start - m._start) / 1e6, 4),
-                duration_ms=round(end, 4),
-                headers_ms=round(self.headers_at, 4) if self.headers_at is not None else None,
-                first_chunk_ms=round(self.first_chunk, 4)
-                if self.first_chunk is not None
-                else None,
-                last_chunk_ms=round(self.last_chunk, 4) if self.last_chunk is not None else None,
-                chunks=self.chunks,
-                received_bytes=self.received,
-                declared_request_bytes=self.request_size,
-                declared_response_bytes=self.response_size,
-                response_headers=self.headers or {},
-                phases=self.intervals or [],
-                phases_truncated=self.truncated,
+        if m._sampling.should_retain(self.sampled, slow, outcome):
+            span = self._span(end, outcome, slow, error, partial)
+        m._end(self, end, outcome, slow, isinstance(error, httpx.PoolTimeout), span)
+
+    def _span(self, end, outcome, slow, error, partial):
+        if self.sampled:
+            for phase, start in self.pending.items():
+                self.interval(_PHASE[phase], start, end, error is not None)
+            if self.headers_at is not None:
+                self.interval("body", self.headers_at, end, error is not None)
+        scope = self.scope
+        # Record standard exception classes only, never exception messages.
+        error_type = None
+        if error is not None:
+            error_type = (
+                type(error).__name__
+                if type(error).__module__ == "httpx"
+                else ("Cancelled" if outcome == "cancelled" else "TransportError")
             )
-        m._end(
-            self.service,
-            end,
-            outcome,
-            self.status,
-            self.received,
-            span,
-            self.connection_use,
-            isinstance(error, httpx.PoolTimeout),
+        return dict(
+            id=self.id,
+            run_id=scope.run,
+            run=scope.name,
+            operation=self.operation,
+            service=self.service,
+            attempt=scope.attempt,
+            retry_group=scope.retry_group or None,
+            method=self.method,
+            scheme=self.scheme,
+            status=self.status,
+            http_version=self.version,
+            transport_id=self.transport_id,
+            connection_id=self.connection_id,
+            connection_use=self.connection_use,
+            connection_ordinal=self.connection_ordinal,
+            connection_age_ms=self.connection_age_ms,
+            http2_stream_id=self.http2_stream_id,
+            close_requested_by=self.close_requested_by,
+            outcome=outcome,
+            error=error_type,
+            slow=slow,
+            partial=partial,
+            detailed=self.sampled,
+            offset_ms=round((self.start - self.mon._start) / 1e6, 4),
+            duration_ms=round(end, 4),
+            headers_ms=round(self.headers_at, 4) if self.headers_at is not None else None,
+            first_chunk_ms=round(self.first_chunk, 4) if self.first_chunk is not None else None,
+            last_chunk_ms=round(self.last_chunk, 4) if self.last_chunk is not None else None,
+            chunks=self.chunks,
+            received_bytes=self.received,
+            declared_request_bytes=self.request_size,
+            declared_response_bytes=self.response_size,
+            response_headers=self.headers or {},
+            phases=self.intervals or [],
+            phases_truncated=self.truncated,
         )
 
 

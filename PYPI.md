@@ -1,17 +1,68 @@
 # Hopweave
 
-**Hopweave is a Python library that monitors outgoing HTTP and HTTPS requests made with HTTPX.**
-It shows where each API call spent time, whether it reused a connection, and whether the response finished downloading.
-Record a test or workflow to get an interactive HTML timeline and a JSON trace, with no monitoring server to set up.
-Compare runs to catch problems like a stream that stops early after the server returns `200 OK`.
+**Hopweave shows where Python HTTPX requests spend time and how they finish.**
+Use the timeline to investigate a slow API, a connection failure or a response that stopped after HTTP 200.
+For load tests, compare latency by endpoint and keep a few requests for debugging.
+A recording writes a standalone HTML report and a JSON snapshot you can use in tests or share with a coding assistant.
 
 ## Install
 
 ~~~sh
-python -m pip install "hopweave==1.0.0"
+python -m pip install --upgrade hopweave
 ~~~
 
-Hopweave 1.0.0 targets Python 3.9 or newer and HTTPX 0.28.1. [View the source and runnable demos](https://github.com/arpitx165/HopeWeave).
+Hopweave targets Python 3.9 or newer and HTTPX 0.28.1. [View the source and runnable demos](https://github.com/arpitx165/HopeWeave).
+
+## Compare latency by path
+
+The aggregate report is new since the published 1.0.0 package. To run the [local HTTPS check](https://github.com/arpitx165/HopeWeave/blob/main/examples/e2e.py) from the repository, install the checkout with `python -m pip install -e '.[demo]'`, run `python examples/e2e.py` and open `reports/e2e.html`.
+
+Use a fresh monitor for each load test. Group calls by method, service and a fixed path template such as `/orders/{id}`. Keep customer identifiers and query strings out of these labels.
+
+~~~python
+import httpx
+from hopweave import Monitor
+
+monitor = Monitor(capacity=0, slow_ms=350)
+transport = httpx.MockTransport(lambda request: httpx.Response(200))
+with monitor.record("reports/summary"), monitor.client(transport=transport) as client:
+    for number in range(1000):
+        with monitor.step("/orders/{id}", service="Orders"):
+            client.get(f"https://example.invalid/orders/{number}")
+~~~
+
+Open `reports/summary.html` to compare the mean, P50, P95, P99, P99.9 and maximum (P100). The histogram estimates percentiles. With fewer than 1,000 calls in a group, P99.9 selects the maximum. A slow failure belongs to both subsets.
+
+![Hopweave’s aggregate report shows latency by endpoint for 1,009 HTTPS calls, service-level connection reuse and 13 retained traces.](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-all.png)
+
+*The local HTTPS test made 1,000 pooled requests and nine diagnostic calls. This run had one slow call and two expected failures. The timings will vary on your machine.*
+
+The screenshot comes from the HTTPS check. Reuse and pool timeouts cover all traffic. TLS handshakes, setup time and close headers come from retained traces. The in-memory snippet above uses no sockets and keeps zero traces.
+
+[All calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-all.png) · [Slow calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-slow.png) · [Failed calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-failed.png)
+
+### Keep a few traces for debugging
+
+~~~python
+from hopweave import Monitor
+
+monitor = Monitor(
+    aggregate=True,
+    capacity=100,
+    sample_rate=0.001,
+    path_sample_rates={"/health": 0, "/orders/{id}": 0.05, "/checkout": 1},
+)
+~~~
+
+This configuration skips health-check traces, samples 5% of order lookups after the first and selects every checkout. The path matcher ignores query strings. It tries exact paths first, then templates where each parameter occupies one whole segment. For example, `/orders/42?expand=true` appears as `/orders/{id}`. An explicit `step()` label takes precedence. Unmatched calls use the label `request` and the default rate of 0.1%.
+
+A positive rate selects the first eligible call for each service, method and path label starting with `/`, up to `max_operations`. The 100 slots in this example are shared. When they fill up, Hopweave evicts the oldest trace from the largest group. A quiet endpoint can keep its only example while a busy one cycles through its samples. Counts and percentiles always include every completed call in the group.
+
+In the local HTTPS report, select **2** in the **Samples** column beside `GET /policy`. Expand a request to inspect its timings and JSON. **Show all matching paths** returns to the grouped list. The HTML contains all tabs, connection data and retained samples. It works even if you move it away from its companion JSON file.
+
+![Two retained GET /policy calls in the end-to-end report. A 429 is followed by a successful 200.](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-samples.png)
+
+## Inspect individual calls
 
 ![Hopweave timeline with eight API calls. Search policies returns 429 and succeeds on retry while Fetch order is still running.](https://raw.githubusercontent.com/arpitx165/HopeWeave/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/docs/images/request-timeline.png)
 
@@ -22,9 +73,9 @@ Hopweave 1.0.0 targets Python 3.9 or newer and HTTPX 0.28.1. [View the source an
 1. **Send a request.** Use `monitor.client()` or `monitor.async_client()` in place of a plain HTTPX client. Hopweave wraps the transport that sends the request. Other clients in the same application are unaffected.
 2. **Measure the connection.** For sampled calls, Hopweave times the connection, TLS handshake, request transmission and wait for headers when those events are available. It recognizes reuse when HTTPX returns the same network stream again.
 3. **Follow the response.** As your application reads the body, Hopweave counts bytes and chunks. It records when the first and last chunks arrive and whether the read finished, failed or stopped early. A read timeout after HTTP 200 is still a timeout.
-4. **Inspect the results.** Every instrumented call updates in-memory metrics. When a `monitor.record()` block exits, Hopweave writes an HTML report and a JSON trace, even if the call raised an exception. You can also call `monitor.save()` explicitly.
+4. **Inspect the results.** Every instrumented call updates in-memory metrics. When a `monitor.record()` block exits, Hopweave writes an HTML report and a JSON snapshot, even if the call raised an exception. You can also call `monitor.save()` explicitly.
 
-By default, Hopweave omits URLs, header text and body content from the reports. See [privacy and measurement limits](https://github.com/arpitx165/HopeWeave/blob/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/README.md#privacy-and-measurement-limits) for details.
+By default, Hopweave omits URLs, header text and body content from the reports. See [privacy and measurement limits](https://github.com/arpitx165/HopeWeave/blob/main/README.md#privacy-and-measurement-limits) for details.
 
 ## Start with one client
 
@@ -82,4 +133,4 @@ Check whether calls shared a connection, created new transports, or received an 
 
 ![Five HTTPS calls reuse one shared connection four times. Creating fresh clients and receiving server close requests both result in zero reuse.](https://raw.githubusercontent.com/arpitx165/HopeWeave/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/docs/images/connection-reuse.png)
 
-[Documentation](https://github.com/arpitx165/HopeWeave/blob/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/README.md) · [Trace format](https://github.com/arpitx165/HopeWeave/blob/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/TRACE.md) · [Report an issue](https://github.com/arpitx165/HopeWeave/issues)
+[Documentation](https://github.com/arpitx165/HopeWeave/blob/main/README.md) · [Trace format](https://github.com/arpitx165/HopeWeave/blob/main/TRACE.md) · [Report an issue](https://github.com/arpitx165/HopeWeave/issues)
