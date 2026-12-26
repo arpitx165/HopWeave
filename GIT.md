@@ -66,7 +66,7 @@ Stage the files relevant to the change. Review `git diff --cached --check` and `
 ~~~sh
 python -m pip install build twine
 python -m build
-python -m twine check --strict dist/*
+python -m twine check --strict dist/hopweave-1.1.0-py3-none-any.whl dist/hopweave-1.1.0.tar.gz
 ~~~
 
 The wheel contains the Python package and all three offline HTML templates. The source archive also includes examples, tests, benchmarks, Markdown guides and screenshots. See the [release checklist](PLAN.md#before-the-next-release) before preparing a new version.

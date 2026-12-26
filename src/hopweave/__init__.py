@@ -5,4 +5,4 @@ from .monitor import Monitor
 from .transport import AsyncTransport, Transport
 
 __all__ = ["compare", "Monitor", "AsyncTransport", "Transport"]
-__version__ = "1.0.0"
+__version__ = "1.1.0"

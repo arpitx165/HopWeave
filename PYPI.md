@@ -15,7 +15,7 @@ Hopweave targets Python 3.9 or newer and HTTPX 0.28.1. [View the source and runn
 
 ## Compare latency by path
 
-The aggregate report is new since the published 1.0.0 package. To run the [local HTTPS check](https://github.com/arpitx165/HopeWeave/blob/main/examples/e2e.py) from the repository, install the checkout with `python -m pip install -e '.[demo]'`, run `python examples/e2e.py` and open `reports/e2e.html`.
+Hopweave 1.1.0 adds an aggregate report with optional endpoint sampling. To run the [local HTTPS check](https://github.com/arpitx165/HopeWeave/blob/main/examples/e2e.py) from the repository, install the checkout with `python -m pip install -e '.[demo]'`, run `python examples/e2e.py` and open `reports/e2e.html`.
 
 Use a fresh monitor for each load test. Group calls by method, service and a fixed path template such as `/orders/{id}`. Keep customer identifiers and query strings out of these labels.
 
@@ -33,13 +33,13 @@ with monitor.record("reports/summary"), monitor.client(transport=transport) as c
 
 Open `reports/summary.html` to compare the mean, P50, P95, P99, P99.9 and maximum (P100). The histogram estimates percentiles. With fewer than 1,000 calls in a group, P99.9 selects the maximum. A slow failure belongs to both subsets.
 
-![Hopweave’s aggregate report shows latency by endpoint for 1,009 HTTPS calls, service-level connection reuse and 13 retained traces.](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-all.png)
+![Hopweave’s aggregate report shows latency by endpoint for 1,009 HTTPS calls, service-level connection reuse and 13 retained traces.](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/latency-all.png)
 
 *The local HTTPS test made 1,000 pooled requests and nine diagnostic calls. This run had one slow call and two expected failures. The timings will vary on your machine.*
 
 The screenshot comes from the HTTPS check. Reuse and pool timeouts cover all traffic. TLS handshakes, setup time and close headers come from retained traces. The in-memory snippet above uses no sockets and keeps zero traces.
 
-[All calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-all.png) · [Slow calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-slow.png) · [Failed calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-failed.png)
+[All calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/latency-all.png) · [Slow calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/latency-slow.png) · [Failed calls](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/latency-failed.png)
 
 ### Keep a few traces for debugging
 
@@ -60,11 +60,11 @@ A positive rate selects the first eligible call for each service, method and pat
 
 In the local HTTPS report, select **2** in the **Samples** column beside `GET /policy`. Expand a request to inspect its timings and JSON. **Show all matching paths** returns to the grouped list. The HTML contains all tabs, connection data and retained samples. It works even if you move it away from its companion JSON file.
 
-![Two retained GET /policy calls in the end-to-end report. A 429 is followed by a successful 200.](https://raw.githubusercontent.com/arpitx165/HopeWeave/main/docs/images/latency-samples.png)
+![Two retained GET /policy calls in the end-to-end report. A 429 is followed by a successful 200.](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/latency-samples.png)
 
 ## Inspect individual calls
 
-![Hopweave timeline with eight API calls. Search policies returns 429 and succeeds on retry while Fetch order is still running.](https://raw.githubusercontent.com/arpitx165/HopeWeave/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/docs/images/request-timeline.png)
+![Hopweave timeline with eight API calls. Search policies returns 429 and succeeds on retry while Fetch order is still running.](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/request-timeline.png)
 
 *In this local HTTPS demo, the policy search succeeded on its second attempt before the order lookup finished. The overlapping bars show why adding up the call durations would overstate the wait.*
 
@@ -123,14 +123,14 @@ Keep the client context outside a loop over jobs. A compatible SDK that accepts 
 
 ## Compare two runs
 
-The local HTTPS demo returns status 200 in both runs. The second response ends after 26 of 102 bytes. Hopweave highlights the incomplete response and the failure phase.
+Use complete snapshots for comparisons. If either run skipped or evicted traces, the result is inconclusive. The local HTTPS demo returns status 200 in both runs. The second response ends after 26 of 102 bytes. Hopweave highlights the incomplete response and the failure phase.
 
-![Comparison of two HTTP 200 responses. The baseline delivered 102 bytes and the current run stopped after 26 bytes with a RemoteProtocolError.](https://raw.githubusercontent.com/arpitx165/HopeWeave/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/docs/images/stream-comparison.png)
+![Comparison of two HTTP 200 responses. The baseline delivered 102 bytes and the current run stopped after 26 bytes with a RemoteProtocolError.](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/stream-comparison.png)
 
 ## Investigate connection reuse
 
 Check whether calls shared a connection, created new transports, or received an explicit request to close. Unknown connection identities are excluded from the reuse percentage.
 
-![Five HTTPS calls reuse one shared connection four times. Creating fresh clients and receiving server close requests both result in zero reuse.](https://raw.githubusercontent.com/arpitx165/HopeWeave/7b9997dcfd61fa3935bc76e1e41675fe1be31faa/docs/images/connection-reuse.png)
+![Five HTTPS calls reuse one shared connection four times. Creating fresh clients and receiving server close requests both result in zero reuse.](https://raw.githubusercontent.com/arpitx165/HopeWeave/12bf1985f90e6718cf39bfdbc48bbc0dd96b2004/docs/images/connection-reuse.png)
 
 [Documentation](https://github.com/arpitx165/HopeWeave/blob/main/README.md) · [Trace format](https://github.com/arpitx165/HopeWeave/blob/main/TRACE.md) · [Report an issue](https://github.com/arpitx165/HopeWeave/issues)

@@ -12,7 +12,9 @@ A recording writes a standalone HTML report and a JSON snapshot you can use in t
 
 [End-to-end check](#verify-the-client-end-to-end) · [Load-test report](#load-testing-without-individual-traces) · [Trace samples](#keep-a-few-traces-for-debugging) · [Try the demo](#try-it-in-a-minute) · [How monitoring works](#how-monitoring-works) · [Compare runs](#compare-a-passing-run-with-a-broken-one) · [Connection reuse](#investigate-connection-reuse)
 
-The aggregate report and endpoint sampling are available in this checkout. The published **1.0.0** package includes the timeline and run comparison. Install from this repository to try the new views.
+**New in 1.1.0** · Compare endpoint latency for all, slow and failed requests. Keep a bounded sample for debugging or turn off trace retention entirely. See the [release notes](CHANGELOG.md).
+
+Install the library with `python -m pip install --upgrade hopweave`. The runnable examples below live in the source repository.
 
 ## Try it in a minute
 
@@ -56,7 +58,7 @@ For an automated check, run `python -m pytest -q tests/test_e2e.py` with the [te
 
 ### Inspect a single request
 
-Run the timeline examples to see how a request overlaps with other calls and what happened after the headers arrived.
+These examples use the default timeline mode. Select a request to see how it overlaps with other calls and what happened after the headers arrived. In an aggregate report, the [Samples column](#keep-a-few-traces-for-debugging) opens individual retained requests.
 
 ~~~sh
 python examples/demo.py reports/support
@@ -125,7 +127,7 @@ Keep the client context outside a loop over jobs. A compatible SDK that accepts 
 
 ## Load testing without individual traces
 
-In this checkout, use `Monitor(capacity=0)` for an aggregate HTML report and JSON summary. Use a fresh monitor per test window.
+Use `Monitor(capacity=0)` for an aggregate HTML report and JSON summary. Use a fresh monitor per test window.
 
 ~~~python
 import httpx
@@ -221,6 +223,8 @@ The dotted path is optional. Your application can serve the text from `monitor.p
 [Compare a passing run with a broken one](#compare-a-passing-run-with-a-broken-one) using the built-in comparison command. A plugin that automatically instruments an entire pytest session remains [planned](PLAN.md#proposed-milestones). See [connection lifecycle](#connection-lifecycle) for what a disconnect looks like.
 
 ## Compare a passing run with a broken one
+
+Run comparison requires two complete snapshots. It reports an inconclusive result if either run skipped or evicted calls. Version 1.1.0 compares retained calls and median duration. Cross-run percentile comparisons are outside its scope.
 
 **Both calls returned HTTP 200. The second was faster because it stopped after 26 of 102 bytes.** The included HTTPS demo reproduces this situation locally and generates a side-by-side report.
 

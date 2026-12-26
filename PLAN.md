@@ -8,9 +8,9 @@ A support assistant calls a model, queries three tools in parallel and streams a
 
 The first users are Python developers debugging outbound API calls in AI applications, SDKs and backend services. The first place to earn their trust is a failing integration test. We can evaluate production use once we have measured the overhead under sustained load.
 
-## Unreleased changes
+## Version 1.1.0
 
-The published 1.0.0 package covers the timeline and comparison workflows. This checkout adds aggregate reporting and endpoint sampling. The package version stays at 1.0.0 until the next release is prepared.
+Version 1.1.0 adds aggregate reports and endpoint sampling to the timeline and comparison workflows introduced in 1.0.0. See the [release notes](CHANGELOG.md) for the configuration options and limits.
 
 | Change | How to verify it |
 | --- | --- |
@@ -210,9 +210,10 @@ We ran two separate sync clients against the same loopback HTTP/1.1 server using
 ## Before the next release
 
 - [ ] Run the supported Python version matrix in CI and verify proxy and certificate behavior.
-- [ ] Review exported metadata, documentation and screenshots for sensitive labels or identifiers.
-- [ ] Choose a new version and update package metadata and `__version__` together. Keep the 1.0.0 release intact.
-- [ ] Build the release archives, install the wheel in a clean environment and check all three offline report templates. Confirm the image links in the PyPI description resolve at the published revision.
-- [ ] Write release notes covering aggregate mode, endpoint sampling, compatibility and measured limits.
+- [x] Review exported metadata, documentation and screenshots for sensitive labels or identifiers.
+- [x] Set the package metadata and `__version__` to 1.1.0. Keep the 1.0.0 release intact.
+- [x] Verify PyPI screenshot links against the published Git revision.
+- [x] Build both archives and check all three offline templates. All 76 tests passed against the installed wheel on Python 3.9.6 and 3.12.11.
+- [x] Document aggregate mode, endpoint sampling, compatibility and measured limits in the [release notes](CHANGELOG.md).
 
 See [GIT.md](GIT.md) for the development workflow. Publishing the source, tagging a release and uploading a distribution are separate steps.
